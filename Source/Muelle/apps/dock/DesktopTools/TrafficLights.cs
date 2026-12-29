@@ -20,59 +20,104 @@ partial class Tools {
   return rect.Width>=305&&rect.Height>=115&&Forms.Screen.FromRectangle(rect).Bounds.IntersectsWith(rect);
  }
  // Vector buttons share one small non-activating transparent surface per window.
- static FrameworkElement LightFace(bool expanded,bool full,bool hover,Action<int> click){
+ static FrameworkElement LightFace(bool expanded,bool full,bool hover,Action<int> click,Signal signal=null){
   var row=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
   var capsule=new Border{CornerRadius=new(5),Background=expanded?B("#F5F4F4F6"):Brushes.Transparent,Child=row};
   var marks=new List<Shape.Path>();
+  var dots=new List<Shape.Ellipse>();
   string[] glyphs={"M 3.4 3.4 L 9.6 9.6 M 3.4 9.6 L 9.6 3.4","M 2.7 6.5 H 10.3",
     full?"M 6 6 H 1.8 L 6 1.8 Z M 7 7 H 11.2 L 7 11.2 Z":"M 2.5 2.5 H 8 L 2.5 8 Z M 10.5 10.5 H 5 L 10.5 5 Z"};
-  string[] colors={"#FF5F57","#FFBD2E","#28C840"},strokes={"#DF4942","#DFA01B","#19A92F"};
+  Brush[] colors={B("#FF5F57"),B("#FFBD2E"),B("#28C840")},strokes={B("#DF4942"),B("#DFA01B"),B("#19A92F")};
+  var gray=B("#C3C4C8");var edge=B("#9FA1A6");
+  var zoom=Geometry.Parse("M 3 5.8 H 5.8 V 3 H 7.2 V 5.8 H 10 V 7.2 H 7.2 V 10 H 5.8 V 7.2 H 3 Z");
   for(int i=0;i<3;i++){
    int which=i;
    var tile=new Border{Width=20,Height=20,Background=Brushes.Transparent,Cursor=Cursors.Hand};
+   if(which==2&&signal!=null){
+    tile.MouseEnter+=(_,_)=>signal.GreenHot=true;
+    tile.MouseLeave+=(_,_)=>signal.GreenHot=false;
+    tile.MouseRightButtonDown+=(_,e)=>e.Handled=true;
+    tile.MouseRightButtonUp+=(_,e)=>{e.Handled=true;if(signal.GreenHot)click(4);};
+   }
    var dot=new Grid{Width=13,Height=13};
-   dot.Children.Add(new Shape.Ellipse{Fill=B(colors[i]),Stroke=B(strokes[i]),StrokeThickness=.65});
+   var disc=new Shape.Ellipse{Fill=colors[i],Stroke=strokes[i],StrokeThickness=.65};
+   dots.Add(disc);dot.Children.Add(disc);
    var mark=new Shape.Path{Data=Geometry.Parse(glyphs[i]),Stroke=B("#A3231714"),StrokeThickness=i==2?.5:1.3,Fill=i==2?B("#A3231714"):null,Opacity=hover?1:0};
    marks.Add(mark);dot.Children.Add(mark);tile.Child=dot;
-   bool armed=false;
-   tile.MouseLeftButtonDown+=(_,e)=>{e.Handled=true;armed=tile.CaptureMouse();};
+   bool armed=false,optionAtPress=false;
+   tile.MouseLeftButtonDown+=(_,e)=>{
+    e.Handled=true;optionAtPress=Down(RA);armed=tile.CaptureMouse();
+   };
    tile.LostMouseCapture+=(_,_)=>armed=false;
    tile.MouseLeftButtonUp+=(_,e)=>{
     e.Handled=true;var pt=e.GetPosition(tile);
     bool fire=armed&&pt.X>=0&&pt.Y>=0&&pt.X<tile.ActualWidth&&pt.Y<tile.ActualHeight;
-    tile.ReleaseMouseCapture();if(fire)click(which);
+    tile.ReleaseMouseCapture();
+    if(!fire)return;
+    if(which==2){
+     // Never turn an Option-click into full screen if the key was released early.
+     if(optionAtPress!=Down(RA))return;
+     if(optionAtPress){if(!full)click(3);return;}
+    }
+    click(which);
    };
    row.Children.Add(tile);
   }
-  row.MouseEnter+=(_,_)=>{foreach(var m in marks)m.Opacity=1;};
-  row.MouseLeave+=(_,_)=>{foreach(var m in marks)m.Opacity=0;};
+  var green=marks[2].Data;
+  void Refresh(){
+   bool color=hover||signal==null||signal.Active;
+   for(int i=0;i<dots.Count;i++){
+    dots[i].Fill=color?colors[i]:gray;dots[i].Stroke=color?strokes[i]:edge;
+    marks[i].Opacity=hover?1:0;
+   }
+   marks[2].Data=!full&&signal?.Option==true?zoom:green;
+  }
+  if(signal!=null)signal.Refresh=Refresh;
+  row.MouseEnter+=(_,_)=>{hover=true;Refresh();};
+  row.MouseLeave+=(_,_)=>{hover=false;Refresh();};
+  Refresh();
   return capsule;
  }
  sealed class Signal:IDisposable{
   public nint H;public int Pid;public HwndSource Layer;
   public bool Full,HoverOnly,Crowded,Shown;
+  public bool Active,Option,GreenHot;
+  public Action Refresh;
   public RectI Frame,Position;
   public long CheckedAt;
   public void Hide(){
    if(Shown&&Layer!=null)SetWindowPos(Layer.Handle,0,0,0,0,0,0x97);
-   Shown=false;
+   Shown=GreenHot=false;
   }
-  public void Dispose(){Layer?.Dispose();Layer=null;Shown=false;}
+  public void Dispose(){Layer?.Dispose();Layer=null;Refresh=null;Shown=GreenHot=false;}
  }
  readonly Dictionary<nint,Signal> lights=new();
  long nextLights;
  nint lastActive;
  void ClearLights(){
+  CloseLayoutMenu();layoutHover=null;
   foreach(var s in lights.Values)s.Dispose();
   lights.Clear();nextLights=0;
  }
  bool Managed(nint h)=>localFrames.Any(f=>f.H==h)||spaces.Any(f=>f.Frame.H==h);
+ bool ValidLight(Signal s){
+  var h=s.H;
+  return !spaceBusy&&selection==null&&!Down(16)&&pref.Lights&&s.Shown&&s.Layer!=null&&
+    lights.TryGetValue(h,out var current)&&s==current&&GetWindowThreadProcessId(h,out int pid)!=0&&pid==s.Pid&&
+    LightTarget(h,s.Full)&&VisibleFrame(h)==s.Frame&&s.Full==Managed(h)&&!IsHungAppWindow(h);
+ }
  void LightClick(Signal s,int which){
   var h=s.H;
-  if(spaceBusy||Down(16)||!pref.Lights||!s.Shown||!lights.TryGetValue(h,out var current)||s!=current||s.Layer==null
-    ||WindowFromPoint(Cursor())!=s.Layer.Handle||GetWindowThreadProcessId(h,out int pid)==0||pid!=s.Pid
-    ||!LightTarget(h,s.Full)||VisibleFrame(h)!=s.Frame||s.Full!=Managed(h)||IsHungAppWindow(h))return;
+  if(!ValidLight(s)||WindowFromPoint(Cursor())!=s.Layer.Handle)return;
+  if(which==4){if(!Down(RA))OpenLayoutMenu(s);return;}
+  CloseLayoutMenu();
   if(which==2){ToggleWindow(h);return;}
+  if(which==3){
+   if(s.Full||!Down(RA))return;
+   if((GetWindowLongW(h,-16)&0x10000)==0||!PostMessageW(h,0x112,IsZoomed(h)?0xf120:0xf030,0))
+    Note("当前窗口不支持最大化或还原");
+   return;
+  }
   if(!WindowCommand(h,which))Note("当前应用不允许此操作");
  }
  static bool WindowCommand(nint h,int which){
@@ -110,12 +155,16 @@ partial class Tools {
   if((s.Crowded,s.Full,s.HoverOnly)!=old)s.Dispose();
   s.Position=new RectI(x,y,Dip(64),Dip(22));
  }
- void PresentLight(Signal s,PtI cursor,bool moving,bool refresh){
+ void PresentLight(Signal s,PtI cursor,bool moving,bool refresh,bool active,bool option){
   var h=s.H;var r=s.Frame;var pos=s.Position;
   if(!IsWindowVisible(h)||IsIconic(h)||!IsWindowEnabled(h)||VisibleFrame(h)!=r){s.Hide();return;}
   bool hot=s.HoverOnly&&cursor.X>=r.Left&&cursor.X<pos.Right+pos.Height&&cursor.Y>=r.Top-9&&cursor.Y<pos.Bottom+12;
-  if(!r.Contains(pos)||(s.HoverOnly&&!hot)||(moving&&!s.Shown)||Down(16)){s.Hide();return;}
+  if(!r.Contains(pos)||(s.HoverOnly&&!hot&&layoutMenu?.Target!=s)||(moving&&!s.Shown)||Down(16)){s.Hide();return;}
   if(!s.Shown&&!Forms.SystemInformation.VirtualScreen.Contains(pos)){s.Hide();return;}
+  if(s.Active!=active||s.Option!=option){
+   s.Active=active;s.Option=option;
+   s.Refresh?.Invoke();
+  }
   if(s.Layer==null){
    var src=new HwndSource(new HwndSourceParameters("Muelle.WindowLights"){
     WindowStyle=unchecked((int)0x80000000),ExtendedWindowStyle=0x08000080,UsesPerPixelTransparency=true,
@@ -128,7 +177,7 @@ partial class Tools {
     if(msg==0x21){used=true;return 3;}
     return 0;
    });
-   src.RootVisual=LightFace(s.Crowded||s.HoverOnly,s.Full,false,i=>LightClick(s,i));
+   src.RootVisual=LightFace(s.Crowded||s.HoverOnly,s.Full,false,i=>LightClick(s,i),s);
   }
   if(!refresh&&s.Shown)return;
   var self=s.Layer.Handle;
@@ -156,7 +205,8 @@ partial class Tools {
   foreach(var h in lights.Keys.Where(x=>!seen.Contains(x)).ToArray()){lights[h].Dispose();lights.Remove(h);}
  }
  void TickLights(){
-  if(!pref.Lights||test)return;
+  if(test)return;
+  if(!pref.Lights){if(lights.Count>0||layoutMenu!=null)ClearLights();return;}
   var now=Environment.TickCount64;var active=GetForegroundWindow();
   if(active==0||selection!=null){if(lights.Count>0)ClearLights();return;}
   bool moving=Down(1);
@@ -166,12 +216,15 @@ partial class Tools {
     lastActive=active;nextLights=now+840;
     ScanLights(now);
    }
-   var pt=Cursor();
+   var pt=Cursor();bool option=Down(RA);Signal green=null;
    foreach(var s in lights.Values){
     if(!scan&&!moving&&!s.HoverOnly&&!s.Shown)continue;
-    PresentLight(s,pt,moving,scan);
+    bool zoom=option&&!s.Full&&s.Position.Contains(pt)&&(GetWindowLongW(s.H,-16)&0x10000)!=0;
+    PresentLight(s,pt,moving,scan,s.H==active,zoom);
+    if(s.Shown&&s.GreenHot&&s.Position.Contains(pt))green=s;
     if(!s.Shown&&!s.HoverOnly&&!moving&&!Down(16))nextLights=Math.Min(nextLights,now+120);
    }
+   TickLayoutMenu(green,pt,now,active);
   }catch{ClearLights();lastActive=active;nextLights=now+2500;}
  }
 }

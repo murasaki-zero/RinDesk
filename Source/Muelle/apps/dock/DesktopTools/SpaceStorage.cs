@@ -9,17 +9,27 @@ partial class Tools {
   }catch{return false;}
  }
  static bool BrowserFilled(FrameState f)=>Fits(f)&&(GetWindowLongW(f.H,-16)&0xc00000)==0;
+ static bool NativeBrowserFull(FrameState f){
+  // F11 is a toggle. During a monitor change a browser can already cover
+  // the new monitor while the journal still describes the old rectangle.
+  if((GetWindowLongW(f.H,-16)&0xc00000)!=0)return false;
+  var frame=BoundsOf(f.H);
+  return Forms.Screen.AllScreens.Any(s=>SameFrame(frame,s.Bounds));
+ }
  static async Task<bool> BrowserMode(FrameState f,bool enter){
   if(!f.Valid()||!Tagged(f)||!IsBrowser(f)||IsHungAppWindow(f.H)||!IsWindowEnabled(f.H)||IsIconic(f.H)||Cloaked(f.H))return false;
-  if(BrowserFilled(f)==enter)return true;
+  bool Settled()=>enter?BrowserFilled(f):(GetWindowLongW(f.H,-16)&0xc00000)!=0;
+  if(NativeBrowserFull(f)==enter)return Settled();
   if(!await Until(()=>!Down(16)&&!Down(17)&&!Down(18)&&!Down(91)&&!Down(92),1800))return false;
-  if(!f.Valid()||!Tagged(f)||Cloaked(f.H))return false;
+  if(!f.Valid()||!Tagged(f)||Cloaked(f.H)||!IsWindowEnabled(f.H)||IsIconic(f.H)||!IsWindowVisible(f.H))return false;
+  if(NativeBrowserFull(f)==enter)return Settled();
+  if(enter&&(!OutputCurrent(f)||(GetWindowLongW(f.H,-16)&0xc00000)==0))return false;
   // F11 is sent only to the selected browser HWND, never to global input.
   if(!PostMessageW(f.H,0x100,0x7A,0x00570001))return false;
   PostMessageW(f.H,0x101,0x7A,unchecked((int)0xC0570001));
-  if(!await Until(()=>enter?BrowserFilled(f):!BrowserFilled(f),1400))return false;
+  if(!await Until(Settled,1400))return false;
   await Task.Delay(110);
-  return f.Valid()&&BrowserFilled(f)==enter;
+  return f.Valid()&&Tagged(f)&&(enter?BrowserFilled(f):!NativeBrowserFull(f));
  }
  static void ReleaseStorage(FrameState f,int retry=0){
   var id=f.StashDesk;
@@ -37,6 +47,28 @@ partial class Tools {
  static bool SameDesktop(FrameState f,Guid current)=>f.HomeDesk==Guid.Empty||f.HomeDesk==current;
  static Guid ActiveDesk(){
   try{return new SpaceApi().Current;}catch{return Guid.Empty;}
+ }
+ static bool RebindDeletedHome(FrameState f,Guid[] ids,Guid active,Guid where,bool reserved){
+  // A switch to a different existing desktop is never evidence of deletion.
+  if(!f.Parked||reserved||active==Guid.Empty||f.HomeDesk==Guid.Empty||f.StashDesk==Guid.Empty||
+     f.StashDesk==active||where!=f.StashDesk||ids.Contains(f.HomeDesk)||
+     !ids.Contains(active)||!ids.Contains(f.StashDesk))return false;
+  f.HomeDesk=active;
+  return true;
+ }
+ bool ReservedDesk(Guid id)=>localFrames.Any(t=>t.StashDesk==id)||spaces.Any(t=>t.Own==id);
+ bool RepairDeletedHomes(SpaceApi api,Guid active){
+  if(active==Guid.Empty||ReservedDesk(active)||!localFrames.Any(f=>f.Parked&&f.HomeDesk!=active))return false;
+  var ids=api.List();
+  bool changed=false;
+  foreach(var f in localFrames){
+   if(!f.Parked||ids.Contains(f.HomeDesk)||!Tagged(f)||!f.Valid())continue;
+   try{
+    var where=api.Locate(f.H);
+    if(api.Current==active&&Tagged(f)&&f.Valid()&&RebindDeletedHome(f,ids,active,where,false))changed=true;
+   }catch(COMException){/* A window may close during Task View changes. */}
+  }
+  return changed;
  }
  // The shell can return the window itself, e.g. when its desktop is closed
  // in Task View. Honor that change and never shuttle an unrelated window.
@@ -92,5 +124,33 @@ partial class Tools {
  async Task<bool> RecallFrame(FrameState f){
   if(!f.Parked&&!Cloaked(f.H))return true;
   return await TransferFrame(f,false);
+ }
+ // An explicit restore may follow a manual Task View move or a deleted
+ // home desktop. Never move a user-relocated window out of its new space.
+ static bool AdoptVisibleStorage(FrameState f,Guid where,Guid current,bool cloaked){
+  if(cloaked||where==Guid.Empty||where!=current||where!=f.StashDesk)return false;
+  // The user is working on the reserved desktop now. It is no longer ours
+  // to remove, even if it later becomes empty or a cleanup retry is pending.
+  f.StashDesk=Guid.Empty;f.HomeDesk=where;f.Parked=false;
+  return true;
+ }
+ async Task<bool> RecallForRestore(FrameState f){
+  if(!f.Parked&&!Cloaked(f.H)&&(f.StashDesk==Guid.Empty||ActiveDesk()!=f.StashDesk))return true;
+  var api=new SpaceApi();
+  var where=api.Locate(f.H);
+  if(where==Guid.Empty||!Tagged(f)||!f.Valid())return false;
+  if(AdoptVisibleStorage(f,where,api.Current,Cloaked(f.H))){SaveLocal();return true;}
+  if(where!=f.StashDesk){
+   if(where!=api.Current||Cloaked(f.H))return false;
+   f.HomeDesk=where;f.Parked=false;SaveLocal();
+   return true;
+  }
+  var ids=api.List();
+  if(!ids.Contains(f.HomeDesk)){
+   var active=api.Current;
+   if(!RebindDeletedHome(f,ids,active,where,ReservedDesk(active)))return false;
+   SaveLocal();
+  }
+  return await RecallFrame(f);
  }
 }

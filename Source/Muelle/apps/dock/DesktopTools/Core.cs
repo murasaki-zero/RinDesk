@@ -274,8 +274,20 @@ partial class Tools:Application {
   }
   Option("桌面分类堆栈","主屏右侧，滚轮浏览，单击展开并定位。关闭后恢复原图标。",pref.DesktopStacks,v=>{pref.DesktopStacks=v;if(v)Attach();else Detach();});
   Option("Mac 键位  ·  Alt + 反引号","左 Alt 为 ⌘，右 Alt 为 ⌥。Ctrl + 左右切桌面，Win 仍打开开始菜单。",pref.MacKeys,v=>{pref.MacKeys=v;Later(50,Settings);});
-  Option("窗口红绿灯","绿色切换全屏。按住 Shift 暂时隐藏按钮，松开后恢复。全屏时移到左上角显示。",pref.Lights,v=>{pref.Lights=v;if(!v)ClearLights();});
-  Option("每块屏幕独立切换","鼠标所在屏有全屏窗口时，两种键位都可用 Ctrl + ← / → 切换。退出全部全屏后恢复 Windows 按词移动。",pref.PerDisplay,v=>{pref.PerDisplay=v;Later(50,Settings);});
+  Option("窗口红绿灯","绿色切换全屏，右 Alt 点绿色可最大化或还原。按住 Shift 暂时隐藏。全屏时移到左上角显示。",pref.Lights,v=>{pref.Lights=v;if(!v)ClearLights();});
+  var independent=Switch(pref.PerDisplay);
+  independent.Click+=async(_,_)=>{
+   bool enable=independent.IsChecked==true;
+   independent.IsEnabled=false;
+   try{
+    if(!enable&&!await DisableLocalSpaces()){independent.IsChecked=pref.PerDisplay;return;}
+    pref.PerDisplay=enable;UpdateHooks();Save();WriteMode();
+    if(panel==w)Settings();
+   }finally{independent.IsEnabled=true;}
+  };
+  var explain=T("Ctrl + ← / → 切换指针所在屏幕，其他屏幕保持原样。关闭前将恢复独立全屏窗口。",11.5,muted);
+  explain.TextWrapping=TextWrapping.Wrap;explain.Margin=new(0,3,0,0);
+  p.Children.Add(Card(Row(Stack(T("每块屏幕独立切换",13,ink,true),explain),independent),11));
   var sub=T(pref.PerDisplay?"Ctrl + ← / →  切换当前屏":(pref.MacKeys?"Ctrl":"Win + Ctrl")+" + ← / →  切换所有屏幕",12,muted);
   sub.Margin=new(0,4,0,0);
   var combo=keys.Contains(8)?"Ctrl + Alt + Shift + F":"Ctrl + Alt + Enter";

@@ -471,7 +471,7 @@ impl App {
                 })
                 .and_then(|()| {
                     let covered = primary_monitor()
-                        .is_some_and(|monitor| tracker::foreground_is_fullscreen(monitor.screen));
+                        .is_some_and(|monitor| tracker::display_is_fullscreen(monitor.screen));
                     bar.immersion(covered)
                 })
                 .and_then(|()| {

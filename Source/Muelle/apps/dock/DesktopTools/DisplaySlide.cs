@@ -19,16 +19,18 @@ partial class Tools {
  sealed class DisplaySlide:IDisposable {
   readonly RectI screen;
   readonly int dir;
+  readonly FrameState outgoing,incoming;
   nint host,leaving,arriving;
-  int painted;
+  DesktopSlide.CoverLifetime lifetime;
+  int painted,lastTravel=-1;
   public int Frames=>painted;
   public int SolidProbes,BlankProbes,OtherProbes,SkippedProbes;
   public static uint TestColor;
   public uint Tint;
   public nint Host=>host;
   public DisplaySlide(RectI bounds,int direction,FrameState old,FrameState next,bool enabled){
-   screen=bounds;dir=direction;
-   if(!enabled||!SystemParameters.ClientAreaAnimation||SystemParameters.HighContrast||Forms.SystemInformation.TerminalServerSession)return;
+   screen=bounds;dir=direction;outgoing=old;incoming=next;
+   if(!enabled||!DesktopSlide.Enabled||dir is not (-1 or 1)||bounds.Width<2||bounds.Height<2||!DesktopSlide.Connected(bounds))return;
    try{
     host=CreateWindowExW(test?0x08000080:0x080000A0,"STATIC","Muelle.SpaceTransition",unchecked((int)(test?0x80000104:0x80000004)),bounds.X,bounds.Y,bounds.Width,bounds.Height,0,0,GetModuleHandleW(0),0);
     if(host==0)return;
@@ -36,15 +38,18 @@ partial class Tools {
     DwmSetWindowAttribute(host,3,ref one,4);
     DwmSetWindowAttribute(host,33,ref corner,4);
     if(!Bind(old,out leaving)||!Bind(next,out arriving)||(leaving==0&&arriving==0)){Dispose();return;}
-    if(leaving!=0){Paint(0);DwmFlush();}
+    lifetime=new DesktopSlide.CoverLifetime(Dispose);
+    if(leaving!=0){Paint(0);if(host!=0&&DwmFlush()!=0)Dispose();}
    }catch{Dispose();}
   }
   bool Bind(FrameState f,out nint token){
    token=0;
    if(f==null)return true;
-   return f.Valid()&&Tagged(f)&&!IsIconic(f.H)&&DwmRegisterThumbnail(host,f.H,out token)==0&&
+   // A parked thumbnail can be blank even when DWM reports a valid size.
+   return f.Full==screen&&Tagged(f)&&Fits(f)&&DwmRegisterThumbnail(host,f.H,out token)==0&&
     DwmQueryThumbnailSourceSize(token,out var size)==0&&Math.Abs(size.Width-screen.Width)<=3&&Math.Abs(size.Height-screen.Height)<=3;
   }
+  static bool CanPaint(FrameState f)=>f==null||(!f.Parked&&Tagged(f)&&IsWindowVisible(f.H)&&!IsIconic(f.H)&&!Cloaked(f.H));
   bool Segment(nint token,int x,int baseX){
    if(token==0)return true;
    int lo=Math.Max(0,x),hi=Math.Min(screen.Width,x+screen.Width);
@@ -60,22 +65,28 @@ partial class Tools {
    int width=screen.Width,x0=-dir*travel,x1=dir*(width-travel);
    int x=leaving==0?Math.Max(x1,0):arriving==0?Math.Max(x0,0):0;
    int span=leaving==0?travel:arriving==0?width-travel:width;
-   if(span<=0||host==0)return;
+   if(span<=0||host==0||travel==lastTravel)return;
+   // With two thumbnails only the source/destination clips change.
+   bool move=painted==0||leaving==0||arriving==0;
    if(!Segment(leaving,x0,x)||!Segment(arriving,x1,x)||
-     !SetWindowPos(host,-1,screen.X+x,screen.Y,span,screen.Height,0x0250)){Dispose();return;}
-   painted++;
+     (move&&!SetWindowPos(host,-1,screen.X+x,screen.Y,span,screen.Height,0x0250))){Dispose();return;}
+   painted++;lastTravel=travel;
   }
-  public async Task Play(){
+  public async Task Play(bool shortHop=false){
    if(host==0)return;
+   double duration=shortHop?DesktopSlide.ShortDuration:DesktopSlide.Duration;
+   if(!lifetime.Allows(duration)){Dispose();return;}
    var timer=Stopwatch.StartNew();
    while(host!=0){
-    double t=Math.Clamp(timer.Elapsed.TotalMilliseconds/DesktopSlide.Duration,0,1);
-    double smooth=t*t*(3-2*t);
-    int travel=Math.Clamp((int)Math.Round(screen.Width*smooth),1,screen.Width-(arriving==0?1:0));
+    if(!lifetime.Allows()||!DesktopSlide.Connected(screen)||!CanPaint(outgoing)||!CanPaint(incoming)){Dispose();return;}
+    double t=timer.Elapsed.TotalMilliseconds/duration;
+    int last=screen.Width-(arriving==0?1:0);
+    int travel=Math.Clamp((int)Math.Round(screen.Width*DesktopSlide.Ease(t)),1,last);
     Paint(travel);
+    if(host==0)return;
+    if(!await DesktopSlide.NextFrame()){Dispose();return;}
     if(test&&host!=0&&t>.2&&t<.85&&painted%3==0)ProbeTestWindow();
-    if(t>=1)break;
-    await Task.Delay(9);
+    if(travel==last)break;
    }
   }
   [DllImport("user32")]static extern nint GetDC(nint h);
@@ -91,7 +102,6 @@ partial class Tools {
   void ProbeTestWindow(){
    // Only the isolated solid-colour test surface, no desktop recording.
    if(!test||host==0)return;
-   DwmFlush();
    var r=BoundsOf(host);int x=r.X+r.Width/2,y=r.Y+r.Height/2;
    if(WindowFromPoint(new Drawing.Point(x,y))!=host){SkippedProbes++;return;}
    var dc=GetDC(0);if(dc==0)return;
@@ -103,6 +113,8 @@ partial class Tools {
    }finally{ReleaseDC(0,dc);}
   }
   public void Dispose(){
+   lifetime?.Dispose();
+   if(host!=0)SetWindowPos(host,0,0,0,0,0,0x97);
    if(leaving!=0)DwmUnregisterThumbnail(leaving);
    if(arriving!=0)DwmUnregisterThumbnail(arriving);
    if(host!=0)DestroyWindow(host);

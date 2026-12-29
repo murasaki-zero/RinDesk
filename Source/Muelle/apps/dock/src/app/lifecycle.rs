@@ -304,6 +304,7 @@ pub fn run() -> Result<()> {
             taskbar_attempts: 0,
             taskbar_repaired: None,
             fullscreen: false,
+            space_dock: Default::default(),
             smart_hidden: false,
             peek_until: None,
             moving_since: None,
@@ -674,6 +675,9 @@ impl App {
         let dt = now.duration_since(self.last_frame).as_secs_f32();
         self.amount.step(dt);
         self.slide.step(dt);
+        if self.space_dock.finish_hide(&self.slide) {
+            self.place_windows()?;
+        }
         self.step_dock_mirrors(dt);
         self.last_frame = now;
         if self

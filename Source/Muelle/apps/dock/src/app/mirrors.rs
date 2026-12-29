@@ -65,6 +65,7 @@ pub(super) struct DockMirror {
     pub(super) appbar: Option<AppBar>,
     pub(super) stage: Option<Stage>,
     pub(super) fullscreen: bool,
+    pub(super) space_dock: super::visibility::SpaceDock,
     pub(super) hovering: bool,
     pub(super) cursor: f32,
     pub(super) amount: Spring,
@@ -146,7 +147,9 @@ impl DockMirror {
             target,
             appbar,
             stage: None,
-            fullscreen: tracker::foreground_is_fullscreen(screen),
+            // The first stage build checks this display before showing it.
+            fullscreen: false,
+            space_dock: Default::default(),
             hovering: false,
             cursor: 0.0,
             amount: Spring::at(0.0, HOVER_OMEGA),
@@ -159,7 +162,7 @@ impl DockMirror {
         let Some(stage) = &self.stage else {
             return Ok(());
         };
-        let visible = !self.fullscreen;
+        let visible = !self.fullscreen || self.space_dock.shown;
         place(self.visual, &stage.window_zone, visible)?;
         // Away, only the strip at the screen edge brings it out, as the main
         // Dock's: windows under it take every other click.
@@ -170,7 +173,7 @@ impl DockMirror {
         } else {
             &stage.rest_zone
         };
-        place(self.input, input_zone, visible)
+        place(self.input, input_zone, visible && (!self.fullscreen || self.slide.target == 0.0))
     }
 
     pub(super) fn render(&mut self) -> Result<()> {
@@ -197,7 +200,7 @@ impl DockMirror {
             lifts: &lifts,
             drag: None,
             target: None,
-            slide: self.slide.value,
+            slide: self.slide.value * stage.slide_distance,
             snap: at_rest,
         })
     }
@@ -515,7 +518,7 @@ impl App {
         let mirror = &mut self.dock_mirrors[index];
         mirror.target.SetRoot(&stage.scene.root)?;
         mirror.stage = Some(stage);
-        mirror.fullscreen = tracker::foreground_is_fullscreen(screen);
+        mirror.fullscreen = tracker::display_is_fullscreen(screen);
         mirror.place_windows()?;
         mirror.render()?;
         if let Some(appbar) = &mut mirror.appbar {
@@ -540,6 +543,11 @@ impl App {
         for mirror in &mut self.dock_mirrors {
             mirror.amount.step(dt);
             mirror.slide.step(dt);
+            if mirror.space_dock.finish_hide(&mirror.slide)
+                && let Err(error) = mirror.place_windows()
+            {
+                crate::recovery::graphics_error(&error);
+            }
         }
     }
 
@@ -559,31 +567,36 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn update_dock_mirrors_fullscreen(&mut self) -> Result<bool> {
-        let mut any_full = false;
+    pub(super) fn update_dock_mirrors_fullscreen(
+        &mut self,
+        mut fullscreen_on: impl FnMut(RECT) -> tracker::DisplayMode,
+    ) -> Result<bool> {
+        let mut watch_changed = false;
         for mirror in &mut self.dock_mirrors {
-            let full = tracker::foreground_is_fullscreen(mirror.screen);
-            any_full |= full;
-            if mirror.fullscreen != full {
+            let mode = fullscreen_on(mirror.screen);
+            let full = mode != tracker::DisplayMode::Desktop;
+            let changed = mirror.space_dock.sync(mirror.screen, mode, &mut mirror.slide);
+            watch_changed |= changed;
+            if mirror.fullscreen != full || changed {
                 mirror.fullscreen = full;
-                if full {
+                if full || changed {
                     mirror.hovering = false;
                     mirror.amount.target = 0.0;
                 }
                 mirror.place_windows()?;
             }
         }
-        Ok(any_full)
+        Ok(watch_changed)
     }
 
-    fn mirror_mouse_move(&mut self, hwnd: HWND) -> Result<()> {
+    pub(super) fn mirror_mouse_move(&mut self, hwnd: HWND) -> Result<()> {
         let Some(index) = self.dock_mirrors.iter().position(|m| m.input == hwnd) else {
             return Ok(());
         };
         let mut point = POINT::default();
         unsafe { GetCursorPos(&mut point)? };
         let mirror = &mut self.dock_mirrors[index];
-        if mirror.fullscreen {
+        if mirror.fullscreen && !mirror.space_dock.shown {
             return Ok(());
         }
         let Some(stage) = &mirror.stage else {
@@ -630,7 +643,7 @@ impl App {
         mirror.place_windows()?;
         mirror.render()?;
         self.last_frame = Instant::now();
-        if self.config.hides_automatically() {
+        if self.config.hides_automatically() || mirror.space_dock.shown {
             // SAFETY: Timer on the main Dock's window, whose expiry decides
             // every Dock's hiding (`hide_if_unused`).
             unsafe { SetTimer(Some(self.input), HIDE_TIMER, HIDE_DELAY_MS, None) };

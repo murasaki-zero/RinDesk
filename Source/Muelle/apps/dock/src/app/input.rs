@@ -65,10 +65,10 @@ impl App {
     pub(super) fn on_mouse_move(&mut self) -> Result<()> {
         // A player or browser can enter full screen without changing focus.
         // Do not let a stale reveal-strip message raise the dock above it.
-        if !self.hovering {
+        if !self.hovering && !self.space_dock.shown {
             self.update_fullscreen()?;
         }
-        if self.fullscreen {
+        if self.fullscreen && !self.space_dock.shown {
             return Ok(());
         }
         if self.stage.is_none() {
@@ -132,9 +132,12 @@ impl App {
             self.amount.target = amount;
             self.slide.target = 0.0;
             self.last_frame = Instant::now();
-            // SAFETY: Timer on our own window; killing a timer that is not set is harmless.
-            unsafe {
-                let _ = KillTimer(Some(self.input), HIDE_TIMER);
+            // A secondary space may still be waiting for this shared timer.
+            if !self.dock_mirrors.iter().any(|m| m.space_dock.shown) {
+                // SAFETY: Timer on our own window; killing a timer that is not set is harmless.
+                unsafe {
+                    let _ = KillTimer(Some(self.input), HIDE_TIMER);
+                }
             }
             self.place_windows()?;
         }
@@ -236,7 +239,7 @@ impl App {
         }
         self.amount.target = 0.0;
         self.last_frame = Instant::now();
-        if self.config.hides_automatically() {
+        if self.config.hides_automatically() || self.space_dock.shown {
             // SAFETY: Timer on our own window.
             unsafe { SetTimer(Some(self.input), HIDE_TIMER, HIDE_DELAY_MS, None) };
         }

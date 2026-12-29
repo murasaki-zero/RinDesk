@@ -156,7 +156,7 @@ partial class Tools {
   CloseSheet();spaceBusy=true;
   try{
    if(spaces.Count+localFrames.Count==0){Note("没有待恢复的全屏窗口");return;}
-   foreach(var f in localFrames.ToArray().Reverse())await ReturnLocal(f);
+   await ReturnAllLocal();
    if(spaces.Count==0){Note(localFrames.Count==0?"已恢复全屏窗口":"仍有窗口无法恢复，请检查应用是否响应");return;}
    var api=new SpaceApi();
    foreach(var t in spaces.ToArray().Reverse()){

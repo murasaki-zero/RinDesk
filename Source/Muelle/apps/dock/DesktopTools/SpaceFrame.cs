@@ -38,6 +38,12 @@ partial class Tools {
   public Placement Place {get;set;}
   public RectI Original {get;set;}
   public RectI Full {get;set;}
+  // Optional in journals written before per-output placement tracking.
+  public string DeviceName {get;set;}
+  public RectI WorkArea {get;set;}
+  public int OutputDpi {get;set;}
+  public bool RestoreAfterDetach {get;set;}
+  public bool RefitAfterRecall {get;set;}
   public bool Decorated {get;set;}
   public bool BrowserFull {get;set;}
   public Guid HomeDesk {get;set;}
@@ -53,15 +59,16 @@ partial class Tools {
    var pos=new Placement{size=Marshal.SizeOf<Placement>()};
    if(!GetWindowPlacement(h,ref pos))throw new Win32Exception();
    GetWindowThreadProcessId(h,out int pid);
+   var output=ReadOutput(Forms.Screen.FromHandle(h));
    return new(){HandleId=h,Pid=pid,Birth=Born(pid),Class=ClassOf(h),OriginalStyle=GetWindowLongW(h,-16),
-    Place=pos,Original=BoundsOf(h),Full=Forms.Screen.FromHandle(h).Bounds};
+    Place=pos,Original=BoundsOf(h),Full=output.Bounds,DeviceName=output.Name,WorkArea=output.Work,OutputDpi=output.Dpi};
   }
   static void Style(nint h,int style){
    if(GetWindowLongW(h,-16)==style)return;
    if(ChangeStyle(h,-16,style)==0&&Marshal.GetLastWin32Error()!=0)throw new Win32Exception();
   }
   public void Fill(){
-   if(!Valid()||IsHungAppWindow(H))throw new InvalidOperationException();
+   if(!Valid()||IsHungAppWindow(H)||!OutputCurrent(this))throw new InvalidOperationException();
    if(IsZoomed(H)||IsIconic(H)){
     var p=Place;p.show=4;p.flags=0;
     if(!SetWindowPlacement(H,ref p))throw new Win32Exception();
@@ -72,12 +79,14 @@ partial class Tools {
   }
   public bool Unfill(){
    if(!Valid())return true;
-   if(!Decorated&&SameFrame(Original,BoundsOf(H))&&(Place.show!=3||IsZoomed(H)))return true;
    if(IsHungAppWindow(H))return false;
    try{
+    // Restore can run before the monitor change reaches the maintenance tick.
+    if(!PrepareRestore(this))return false;
+    if(!Decorated&&SameFrame(Original,BoundsOf(H))&&(Place.show!=3||IsZoomed(H)))return true;
     var p=Place;
     Style(H,(GetWindowLongW(H,-16)&~Trim)|(OriginalStyle&Trim));
-    if(p.show==1&&!IsIconic(H)&&!IsZoomed(H)&&Forms.Screen.AllScreens.Any(s=>s.Bounds.IntersectsWith(Original))){
+    if(p.show==1&&!IsIconic(H)&&!IsZoomed(H)){
       if(!SetWindowPos(H,0,Original.X,Original.Y,Original.Width,Original.Height,0x34))return false;
     }else{
       if(!SetWindowPos(H,0,0,0,0,0,0x37))return false;

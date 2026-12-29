@@ -32,6 +32,12 @@ partial class Tools {
    var f=localFrames.Single();
    await Task.Delay(550);
    Check(f.BrowserFull&&BrowserFilled(f),"native F11 geometry and style");
+   var first=ReadOutput(Forms.Screen.FromHandle(h));
+   var other=CurrentOutputs().FirstOrDefault(o=>o.Bounds!=first.Bounds);
+   if(!other.Bounds.IsEmpty){
+    Check(await MoveFullWindow(f,other)&&BrowserFilled(f)&&f.Full==other.Bounds,"move native fullscreen browser to second screen");
+    Check(await MoveFullWindow(f,first)&&BrowserFilled(f)&&f.Full==first.Bounds,"return native fullscreen browser to first screen");
+   }
    result.Add("full bounds "+BoundsOf(h));
    await Task.Delay(1500);
    var hit=GetAncestor(WindowFromPoint(new Drawing.Point(output.Left+230,output.Top+12)),2);
@@ -47,6 +53,11 @@ partial class Tools {
    await Task.Delay(250);
    Check(api.Current==start&&api.Locate(h)==start&&BrowserFilled(f),"F11 retained");
    result.Add("composited steps "+slideCount);
+   result.AddRange(slideProbes);
+   slideProbes.Clear();
+   browserProbe=false;slideTiming=true;
+   Check(await CycleLocal(output,-1)&&await CycleLocal(output,1)&&BrowserFilled(f),"production motion without pixel readback");
+   slideTiming=false;
    result.AddRange(slideProbes);
    var restored=await ReturnLocal(f);
    if(!restored)result.Add($"F11 restore state enabled={IsWindowEnabled(h)} foreground={GetForegroundWindow()==h} tagged={Tagged(f)} filled={BrowserFilled(f)} visible={IsWindowVisible(h)} iconic={IsIconic(h)} pending keys={Down(16)||Down(17)||Down(18)||Down(91)||Down(92)}");

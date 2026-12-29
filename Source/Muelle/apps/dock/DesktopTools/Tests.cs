@@ -46,6 +46,9 @@ partial class Tools {
    Check(RectBetween(new(2400,600),new(1700,150),new(0,0,3840,1080))==new Drawing.Rectangle(1700,150,700,450),"dual rectangle");
    var sampleImage=BitmapSource.Create(128,80,96,96,PixelFormats.Bgr32,null,Enumerable.Repeat((byte)166,128*80*4).ToArray(),128*4);
    Preview(sampleImage,Display,true);Preview(sampleImage,Display,false);
+   CheckTopologyMath(result);
+   CheckDisplayRecovery(result);
+   CheckLayoutMath(result);
    CheckStackPeek(Check);
    ReadGroups();var rail=Float(118);rail.Content=DrawStrip();Render("rail",rail);rail.Close();
    var onDesk=Float(118);

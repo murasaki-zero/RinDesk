@@ -3,11 +3,9 @@ partial class Tools {
  void TestHost(string token,bool zoom,bool isolate=false,bool tagged=false){
   var w=new Window{Width=560,Height=350,Left=105,Top=138,ShowInTaskbar=true,ShowActivated=false,Opacity=0,Title="Muelle temporary window "+token};
   if(zoom){w.Left=Forms.Screen.AllScreens.Last().WorkingArea.Left+200;}
-  if(tagged)w.SourceInitialized+=(_,_)=>SetPropW(Handle(w),DisplayFlag,Environment.ProcessId);
-  if(isolate){
-   // Keep non-activating test windows out of the live Stage Manager catalog.
-   w.SourceInitialized+=(_,_)=>{var h=Handle(w);SetWindowLongW(h,-20,(GetWindowLongW(h,-20)|0x80)&~0x40000);};
-  }
+  // Shell cannot park WS_EX_TOOLWINDOW windows. Use our normal Stage
+  // Manager exclusion marker instead, retaining ordinary desktop eligibility.
+  if(tagged||isolate)w.SourceInitialized+=(_,_)=>SetPropW(Handle(w),DisplayFlag,Environment.ProcessId);
   w.Closed+=(_,_)=>Shutdown();w.Show();
   Later(28000,()=>Shutdown());
  }

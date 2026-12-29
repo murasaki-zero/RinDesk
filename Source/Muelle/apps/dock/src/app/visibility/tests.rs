@@ -76,6 +76,7 @@ impl Fixture {
             taskbar_attempts: 0,
             taskbar_repaired: None,
             fullscreen: false,
+            space_dock: Default::default(),
             smart_hidden: false,
             peek_until: None,
             moving_since: None,

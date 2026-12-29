@@ -9,6 +9,7 @@ use muelle_shell::{
     appbar::ABN_FULLSCREENAPP,
     system::{Monitor, monitor_at, monitor_rects, primary_monitor},
     taskbar, tracker,
+    tracker::DisplayMode,
 };
 use windows::{
     Win32::{
@@ -90,6 +91,76 @@ fn menu_bar_dimmed_on(followed: Option<RECT>, display: RECT) -> bool {
     followed.is_some_and(|followed| followed != display)
 }
 
+// A Dock and a bar on the same display share one z-order query. This cache
+// lasts for just one update so a focus or desktop change takes effect at once.
+struct FullscreenPass<F> {
+    probe: F,
+    screens: Vec<(RECT, DisplayMode)>,
+}
+
+impl<F: FnMut(RECT) -> DisplayMode> FullscreenPass<F> {
+    fn new(probe: F) -> Self {
+        Self {
+            probe,
+            screens: Vec::new(),
+        }
+    }
+
+    fn on(&mut self, screen: RECT) -> DisplayMode {
+        if let Some((_, full)) = self.screens.iter().find(|(area, _)| *area == screen) {
+            return *full;
+        }
+        let full = (self.probe)(screen);
+        self.screens.push((screen, full));
+        full
+    }
+
+    fn needs_recheck(&self) -> bool {
+        self.screens.iter().any(|(_, mode)| *mode != DisplayMode::Desktop)
+    }
+}
+
+// A transient overlay remains logically full screen: no attention bounces,
+// new work-area reservations or launch animations over the application.
+#[derive(Default)]
+pub(super) struct SpaceDock {
+    owner: Option<(RECT, DisplayMode)>,
+    pub(super) shown: bool,
+}
+
+impl SpaceDock {
+    pub(super) fn sync(&mut self, screen: RECT, mode: DisplayMode, slide: &mut Spring) -> bool {
+        let owner = matches!(mode, DisplayMode::Space { .. }).then_some((screen, mode));
+        if self.owner == owner {
+            return false;
+        }
+        self.owner = owner;
+        self.shown = false;
+        *slide = Spring::at(if owner.is_some() { 1.0 } else { 0.0 }, slide.omega);
+        true
+    }
+
+    fn reveal(&mut self, screen: RECT, current: DisplayMode, slide: &mut Spring) -> bool {
+        if self.owner != Some((screen, current)) {
+            return false;
+        }
+        if !self.shown {
+            *slide = Spring::at(1.0, slide.omega);
+        }
+        self.shown = true;
+        slide.target = 0.0;
+        true
+    }
+
+    pub(super) fn finish_hide(&mut self, slide: &Spring) -> bool {
+        if self.shown && slide.target == 1.0 && slide.is_settled() {
+            self.shown = false;
+            return true;
+        }
+        false
+    }
+}
+
 pub(super) fn rects_overlap(a: RECT, b: RECT) -> bool {
     a.left < a.right
         && a.top < a.bottom
@@ -108,7 +179,8 @@ impl App {
         self.hide_unused_dock_mirrors();
         // One decision for timer, settings and overlap changes. Automatic
         // hiding wins; intelligent hiding matters only in its absence.
-        let hidden = self.config.auto_hide || (self.config.smart_hide && self.smart_hidden);
+        let hidden = self.space_dock.shown
+            || self.config.auto_hide || (self.config.smart_hide && self.smart_hidden);
         if hidden && let Some(until) = self.peek_until {
             // Out for an app asking for attention: hide once its bounce is
             // over. Other paths can re-arm the timer sooner; it waits again.
@@ -184,6 +256,9 @@ impl App {
             let Some(stage) = &mirror.stage else {
                 continue;
             };
+            if mirror.fullscreen && !mirror.space_dock.shown {
+                continue;
+            }
             let dock = stage.screen_rect(Rect {
                 x: 0.0,
                 y: 0.0,
@@ -193,7 +268,12 @@ impl App {
             let overlap = front_rect.and_then(|rect| app_overlap(mirror.screen, dock, rect));
             let away = mirror.slide.target == 1.0;
             let covered = !launcher && smart_covered(overlap, desktop, away);
-            let hidden = mirror_hidden(auto_hide, smart_hide, covered, mirror.hovering || menus);
+            let hidden = mirror_hidden(
+                auto_hide || mirror.space_dock.shown,
+                smart_hide,
+                covered,
+                mirror.hovering || menus,
+            );
             mirror.slide.omega = omega;
             let target = if hidden { 1.0 } else { 0.0 };
             if mirror.slide.target != target {
@@ -363,7 +443,14 @@ impl App {
             // A Dock on each display, each brought out at its own edge (#235).
             monitors
         } else {
-            Vec::new()
+            // A fixed Dock only needs the shared edge watcher on a screen
+            // currently showing a DesktopTools independent space.
+            monitors.into_iter().filter(|screen| {
+                self.space_dock.owner.is_some_and(|(s, _)| s == *screen)
+                    || self.dock_mirrors.iter().any(|m| {
+                        m.screen == *screen && m.space_dock.owner.is_some()
+                    })
+            }).collect()
         };
         // Even one display needs a reveal path independent of WM_MOUSEMOVE:
         // the desktop can cover the input strip. Reuse the shared edge observer
@@ -442,13 +529,70 @@ impl App {
                     bar.sync_music_meter();
                 }
             }
-            Reveal::Ready(EdgeTarget::Dock(screen)) => self.reveal_dock(point, screen)?,
+            Reveal::Ready(EdgeTarget::Dock(screen)) => {
+                if !self.reveal_space_dock(point, screen)? {
+                    self.reveal_dock_on(point, screen, true)?;
+                }
+            }
             Reveal::Idle => self.edge_changed()?,
         }
         Ok(())
     }
 
+    // Only the edge dwell can open this overlay. Other callers of reveal_dock
+    // (Start, attention and app switching) keep their full-screen protection.
+    fn reveal_space_dock(&mut self, point: POINT, screen: RECT) -> Result<bool> {
+        let primary = self.stage.as_ref().filter(|s| s.key.screen == screen);
+        let mirror = self.dock_mirrors.iter().position(|m| m.screen == screen);
+        let (stage, space) = if let Some(stage) = primary {
+            (stage, &self.space_dock)
+        } else if let Some(i) = mirror {
+            let m = &self.dock_mirrors[i];
+            let Some(stage) = &m.stage else { return Ok(false) };
+            (stage, &m.space_dock)
+        } else {
+            return Ok(false);
+        };
+        if space.owner.is_none() {
+            return Ok(false);
+        }
+        if mouse_down() || self.menu_open || self.start_open || self.switching
+            || self.drag_over || self.drag.is_some() || self.press.is_some()
+            || !self.flights.is_empty() || !stage.spans_reveal(point)
+            || monitor_at(point).is_none_or(|m| m.screen != screen)
+        {
+            return Ok(true);
+        }
+        // Revalidate once at dwell completion, never on an animation frame.
+        let mode = tracker::display_mode(screen);
+        if let Some(i) = mirror {
+            let m = &mut self.dock_mirrors[i];
+            if !m.fullscreen || !m.space_dock.reveal(screen, mode, &mut m.slide) {
+                return Ok(true);
+            }
+            let input = m.input;
+            m.render()?;
+            m.place_windows()?;
+            self.mirror_mouse_move(input)?;
+        } else {
+            if !self.fullscreen || !self.space_dock.reveal(screen, mode, &mut self.slide) {
+                return Ok(true);
+            }
+            // Start below the edge before showing the input and visual windows.
+            self.render()?;
+            self.move_pointer(point)?;
+        }
+        self.last_frame = Instant::now();
+        // A fallback when Windows skips the move as the input HWND appears.
+        unsafe { SetTimer(Some(self.input), HIDE_TIMER, HIDE_DELAY_MS, None) };
+        Ok(true)
+    }
+
     pub(super) fn reveal_dock(&mut self, point: POINT, screen: RECT) -> Result<()> {
+        self.reveal_dock_on(point, screen, false)
+    }
+
+    fn reveal_dock_on(&mut self, point: POINT, screen: RECT, edge_dwell: bool) -> Result<()> {
         // With a Dock on every display, each comes out on its own: the main
         // one never moves to another display.
         if self.config.dock_all_displays
@@ -463,6 +607,11 @@ impl App {
             };
         }
         let mouse_down = mouse_down();
+        let switched = self
+            .stage
+            .as_ref()
+            .is_none_or(|stage| stage.key.screen != screen);
+        let mut destination_space = None;
         // Why the dock stays away, if it does.
         let refused = if self.config.dock_monitor.is_some() && self.dock_display != Some(screen) {
             Some("pantalla no seleccionada")
@@ -480,10 +629,15 @@ impl App {
             Some("botón del ratón pulsado")
         } else if monitor_at(point).is_none_or(|monitor| monitor.screen != screen) {
             Some("el puntero ya no está en esa pantalla")
-        } else if tracker::foreground_is_fullscreen(screen) {
-            Some("pantalla completa")
         } else {
-            None
+            match tracker::display_mode(screen) {
+                DisplayMode::Desktop => None,
+                mode @ DisplayMode::Space { .. } if edge_dwell && switched && !self.start_open => {
+                    destination_space = Some(mode);
+                    None
+                }
+                _ => Some("pantalla completa"),
+            }
         };
         if let Some(reason) = refused {
             // Only for another display, where nothing else shows why the
@@ -502,10 +656,6 @@ impl App {
             }
             return Ok(());
         }
-        let switched = self
-            .stage
-            .as_ref()
-            .is_none_or(|stage| stage.key.screen != screen);
         if switched {
             // Everything tied to the display it leaves. Windows tells the
             // dock of the new scale during the move, while it is busy here.
@@ -522,7 +672,11 @@ impl App {
             ));
             self.amount = Spring::at(0.0, HOVER_OMEGA);
             self.slide = Spring::at(1.0, self.config.dock_auto_hide_speed.omega());
-            self.fullscreen = false;
+            self.fullscreen = destination_space.is_some();
+            self.space_dock = SpaceDock::default();
+            if let Some(mode) = destination_space {
+                self.space_dock.sync(screen, mode, &mut self.slide);
+            }
             // Windows moves the window at once but shows its new content a
             // few frames later: meanwhile the old dock, at the other
             // display's scale, flashed at the new place before sliding in.
@@ -537,6 +691,12 @@ impl App {
             }
             // Intelligent hiding now judges the app in front from here.
             self.update_smart_hiding()?;
+            if destination_space.is_some() {
+                // The new stage now has this monitor's physical bounds and
+                // scale. Check the owner again after the compositor move.
+                self.reveal_space_dock(point, screen)?;
+                return Ok(());
+            }
         }
         if self
             .stage
@@ -683,21 +843,19 @@ impl App {
         let Some(monitor) = primary_monitor() else {
             return Ok(());
         };
-        let bar_fullscreen = tracker::foreground_is_fullscreen(monitor.screen);
-        // The bar follows what its display shows, not only the window in
-        // front: a game or video stays full screen while the user works on
-        // another display.
-        let bar_display_fullscreen =
-            bar_fullscreen || tracker::display_is_fullscreen(monitor.screen);
+        // The desktop corner, Dock and menu bar follow the top app on
+        // their own display, even when input focus is on another display.
+        let mut pass = FullscreenPass::new(tracker::display_mode);
+        let bar_display_fullscreen = pass.on(monitor.screen) != DisplayMode::Desktop;
         self.sync_desktop_corner_state(monitor, !bar_display_fullscreen);
-        let mut mirror_fullscreen = self.update_dock_mirrors_fullscreen()?;
-        let fullscreen = self.dock_monitor().map_or(bar_fullscreen, |dock| {
-            if dock.screen == monitor.screen {
-                bar_fullscreen
-            } else {
-                tracker::foreground_is_fullscreen(dock.screen)
-            }
-        });
+        let mirror_changed = self.update_dock_mirrors_fullscreen(|screen| pass.on(screen))?;
+        let screen = self.dock_monitor().map_or(monitor.screen, |dock| dock.screen);
+        let mode = pass.on(screen);
+        let fullscreen = mode != DisplayMode::Desktop;
+        let space_changed = self.space_dock.sync(screen, mode, &mut self.slide);
+        if (mirror_changed || space_changed) && !self.config.hides_automatically() {
+            self.configure_edge_watcher(monitor_rects());
+        }
         if let Some(bar) = &mut self.menubar {
             // A lone bar has no other display's bar to tell it from.
             let followed = self
@@ -731,8 +889,7 @@ impl App {
             .then(|| tracker::visible_rect(front))
             .flatten();
             for (display, mirror) in bar.mirrors_mut() {
-                let full = tracker::display_is_fullscreen(display);
-                mirror_fullscreen |= full;
+                let full = pass.on(display) != DisplayMode::Desktop;
                 let result = mirror
                     .set_dimmed(menu_bar_dimmed_on(followed, display))
                     .and_then(|()| mirror.immersion(full))
@@ -752,19 +909,18 @@ impl App {
         // closes or switches desktops. Poll only while our UI is hidden.
         // SAFETY: `self.input` is a live window on this UI thread.
         unsafe {
-            if fullscreen
-                || (bar_display_fullscreen && self.desktop_corner.is_some())
-                || ((bar_display_fullscreen || mirror_fullscreen) && self.menubar.is_some())
-            {
+            if pass.needs_recheck() {
                 SetTimer(
                     Some(self.input),
                     FULLSCREEN_TIMER,
                     FULLSCREEN_RECHECK_MS,
                     None,
                 );
+            } else {
+                let _ = KillTimer(Some(self.input), FULLSCREEN_TIMER);
             }
         }
-        if fullscreen != self.fullscreen {
+        if fullscreen != self.fullscreen || space_changed {
             muelle_shell::log::line(&format!(
                 "{} por pantalla completa (al frente: {})",
                 if fullscreen { "se oculta" } else { "vuelve" },
@@ -772,6 +928,14 @@ impl App {
             ));
             let previous = self.fullscreen;
             self.fullscreen = fullscreen;
+            if space_changed {
+                self.peek_until = None;
+                self.hovering = false;
+                self.amount = Spring::at(0.0, HOVER_OMEGA);
+                if !fullscreen && (self.config.auto_hide || self.smart_hidden) {
+                    self.slide = Spring::at(1.0, self.slide.omega);
+                }
+            }
             if fullscreen {
                 self.stop_mascot();
                 self.close_preview();
@@ -787,15 +951,6 @@ impl App {
             if let Err(error) = self.place_windows() {
                 self.fullscreen = previous;
                 return Err(error);
-            }
-        }
-        if !fullscreen
-            && (!bar_display_fullscreen || self.desktop_corner.is_none())
-            && (!(bar_display_fullscreen || mirror_fullscreen) || self.menubar.is_none())
-        {
-            // SAFETY: This UI thread owns the timer.
-            unsafe {
-                let _ = KillTimer(Some(self.input), FULLSCREEN_TIMER);
             }
         }
         self.update_smart_hiding()?;
@@ -814,8 +969,7 @@ impl App {
         let Some(monitor) = primary_monitor() else {
             return;
         };
-        let fullscreen = tracker::foreground_is_fullscreen(monitor.screen)
-            || tracker::display_is_fullscreen(monitor.screen);
+        let fullscreen = tracker::display_is_fullscreen(monitor.screen);
         self.sync_desktop_corner_state(monitor, !fullscreen);
     }
 
@@ -862,6 +1016,60 @@ fn dock_edge(position: DockPosition) -> DockEdge {
 #[cfg(test)]
 mod display_tests {
     use super::*;
+
+    #[test]
+    fn fullscreen_pass_shares_a_probe_per_screen_and_rechecks_without_a_menu_bar() {
+        let primary = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let secondary = RECT { left: -2560, top: -360, right: 0, bottom: 1080 };
+        let mut queried = Vec::new();
+        let mut pass = FullscreenPass::new(|screen| {
+            queried.push(screen);
+            if screen == secondary { DisplayMode::Fullscreen } else { DisplayMode::Desktop }
+        });
+        assert_eq!(pass.on(primary), DisplayMode::Desktop);
+        assert!(!pass.needs_recheck());
+        assert_eq!(pass.on(secondary), DisplayMode::Fullscreen); // Only the secondary Dock is hidden.
+        assert!(pass.needs_recheck());
+        assert_eq!(pass.on(primary), DisplayMode::Desktop);
+        assert_eq!(pass.on(secondary), DisplayMode::Fullscreen);
+        assert_eq!(queried, [primary, secondary]);
+
+        // A new desktop or an ordinary window now above the full-screen
+        // one must be seen immediately. The old result is never reused.
+        let mut next = FullscreenPass::new(|_| DisplayMode::Desktop);
+        assert_eq!(next.on(primary), DisplayMode::Desktop);
+        assert_eq!(next.on(secondary), DisplayMode::Desktop);
+        assert!(!next.needs_recheck());
+    }
+
+    #[test]
+    fn space_dock_rejects_other_displays_native_fullscreen_and_stale_owners() {
+        let a = RECT { left: -2560, top: -360, right: 0, bottom: 1080 };
+        let b = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let space = DisplayMode::Space { hwnd: 4, pid: 12 };
+        let other = DisplayMode::Space { hwnd: 4, pid: 24 };
+        let mut peek = SpaceDock::default();
+        let mut slide = Spring::at(0.0, 30.0);
+        assert!(!peek.reveal(a, DisplayMode::Fullscreen, &mut slide));
+        assert!(peek.sync(a, space, &mut slide));
+        assert!(!peek.reveal(a, DisplayMode::Fullscreen, &mut slide));
+        assert!(!peek.reveal(b, space, &mut slide));
+        assert!(!peek.reveal(a, other, &mut slide));
+        assert!(peek.reveal(a, space, &mut slide));
+        assert!(!peek.sync(a, space, &mut slide));
+        assert!(peek.shown);
+        assert_eq!((slide.value, slide.target), (1.0, 0.0));
+        slide.step(0.1);
+        slide.target = 1.0;
+        assert!(!peek.finish_hide(&slide));
+        slide.step(1.0);
+        assert!(peek.finish_hide(&slide));
+        assert!(!peek.shown);
+        assert!(peek.reveal(a, space, &mut slide));
+        assert!(peek.sync(a, DisplayMode::Fullscreen, &mut slide));
+        assert!(!peek.shown);
+        assert!(!peek.reveal(a, space, &mut slide));
+    }
 
     #[test]
     fn a_display_that_is_gone_or_moved_is_forgotten() {

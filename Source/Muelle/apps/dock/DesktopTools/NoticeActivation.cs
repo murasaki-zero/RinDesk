@@ -56,20 +56,32 @@ partial class Tools {
   return match;
  }
  bool openingNotice;
- async Task<bool> FocusNoticeWindow(nint h,int pid){
-  GetWindowThreadProcessId(h,out int current);
-  if(h==0||current!=pid||!IsWindowVisible(h)||IsHungAppWindow(h))return false;
+ static bool NoticeFocusAllowed(nint original,nint foreground,nint target,uint stamp,uint now)=>
+  foreground!=0&&original!=0&&(foreground==original||foreground==target||stamp!=0&&now==stamp);
+ async Task<bool> FocusNoticeWindow(nint h,int pid,Func<bool> current,nint owner,uint input){
+  bool StillWanted()=>current()&&h!=0&&GetWindowThreadProcessId(h,out int p)!=0&&p==pid&&
+   IsWindowVisible(h)&&IsWindowEnabled(h)&&!IsHungAppWindow(h)&&
+   NoticeFocusAllowed(owner,GetForegroundWindow(),h,input,InputStamp());
+  if(!StillWanted())return false;
   var f=localFrames.FirstOrDefault(t=>t.H==h&&t.Parked&&t.Valid());
   if(f!=null){
    if(spaceBusy)return false;
    spaceBusy=true;
-   try{if(!await BringLocal(f,true))return false;}
+   try{
+    var desk=ActiveDesk();
+    if(!SameDesktop(f,desk))return false;
+    var frames=localFrames.Where(t=>SameDesktop(t,desk)&&SameOutput(t,f.Full)).ToArray();
+    if(!frames.Contains(f)||!await SelectLocal(frames,f,desk,0))return false;
+   }
    finally{spaceBusy=false;}
   }
+  if(!StillWanted()||Cloaked(h))return false;
   if(IsIconic(h)){
-   ShowWindowAsync(h,9);
+   // Restore without stealing activation while waiting for the remote app.
+   ShowWindowAsync(h,4);
    if(!await Until(()=>!IsIconic(h),600))return false;
   }
+  if(!StillWanted()||Cloaked(h))return false;
   if(GetForegroundWindow()!=h)SetForegroundWindow(h);
   return await Until(()=>{var active=GetForegroundWindow();GetWindowThreadProcessId(active,out int p);return p==pid;},390);
  }
@@ -78,6 +90,7 @@ partial class Tools {
   if(openingNotice||!Current())return;
   openingNotice=true;
   try{
+   var owner=GetForegroundWindow();var input=InputStamp();
    string id=n.App?.AppUserModelId??n.Key;
    var parked=localFrames.Where(t=>t.Parked&&t.Valid()).Select(t=>t.H).ToArray();
    var target=await Task.Run(()=>FindNoticeWindow(id,id.Contains('!')?n.Source:"",null,parked));
@@ -88,7 +101,7 @@ partial class Tools {
     target=await Task.Run(()=>FindNoticeWindow(id,n.Source,entry.exe,parked));
    }
    if(!Current())return;
-   bool done=target.H!=0&&await FocusNoticeWindow(target.H,target.Pid);
+   bool done=target.H!=0&&await FocusNoticeWindow(target.H,target.Pid,Current,owner,input);
    if(!done&&Current()&&target.H==0){
     done=RegisteredNoticeApp(id,true).found;
     if(!done&&n.App?.Package is { } package){

@@ -596,7 +596,7 @@ impl App {
         let Some(stage) = &self.stage else {
             return Ok(());
         };
-        let visible = !self.fullscreen;
+        let visible = !self.fullscreen || self.space_dock.shown;
         place(self.visual, &stage.window_zone, visible)?;
         // Preserve the expanded input area if the cursor is already over the
         // dock (for example, after launching an app with a dock click).
@@ -607,7 +607,8 @@ impl App {
         } else {
             &stage.rest_zone
         };
-        place(self.input, input_zone, visible)?;
+        // Return the whole edge to the app as soon as retraction starts.
+        place(self.input, input_zone, visible && (!self.fullscreen || self.slide.target == 0.0))?;
         self.raise_cards();
         if let Some(corner) = &self.desktop_corner {
             corner.raise();
@@ -740,7 +741,7 @@ impl App {
             snap: at_rest,
         })?;
 
-        let visible = !self.fullscreen;
+        let visible = !self.fullscreen || self.space_dock.shown;
         for (index, (entry, rect)) in self.entries.iter().zip(&state.rects).enumerate() {
             if let Some(hwnd) = entry.id.as_deref().and_then(window_of) {
                 let box_ = stage.window_frame.rect(*rect);

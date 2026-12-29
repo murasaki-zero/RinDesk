@@ -59,6 +59,7 @@ partial class Tools {
   return true;
  }
  nint WheelAction(int code,nint msg,nint ptr){
+  if(code>=0&&(int)msg is 0x201 or 0x204 or 0x207 or 0x20B)LayoutPointerDown(ptr);
   if(code>=0&&wheelMode!=0&&((int)msg is 0x20A or 0x20E)&&!Down(17)&&!Down(91)&&!Down(92)){
    int x=Marshal.ReadInt32(ptr),y=Marshal.ReadInt32(ptr,4);
    int mods=(Down(16)?4:0)|(Down(1)?1:0)|(Down(2)?2:0)|(Down(4)?16:0);

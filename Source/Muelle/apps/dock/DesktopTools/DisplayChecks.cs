@@ -35,6 +35,9 @@ partial class Tools {
    }finally{Marshal.FreeHGlobal(data);}
   }
   try{
+   CheckTopologyMath(result);
+   CheckDisplayRecovery(result);
+   CheckLayoutMath(result);
    pref.PerDisplay=true;pref.MacKeys=false;
    var a=await Make(false);
    var b=await Make(true);
@@ -47,7 +50,11 @@ partial class Tools {
    var left=original.Full;var right=secondary.Full;
    result.Add("displays "+left+" and "+right);
    Check(left!=right,"independent displays");
+   Check(FocusStillHere(a.h,a.h,c.h,left,left)&&FocusStillHere(a.h,c.h,c.h,left,left),"focus follows allowed handoff");
+   Check(!FocusStillHere(a.h,b.h,c.h,right,left)&&!FocusStillHere(a.h,b.h,c.h,left,left)&&!FocusStillHere(0,c.h,c.h,left,left),"no stale focus after a switch");
+   var desktopBefore=new SpaceApi().Current;
    bool OtherUnchanged()=>secondary.Valid()&&BoundsOf(b.h)==secondary.Original&&GetWindowLongW(b.h,-16)==secondary.OriginalStyle&&IsWindowVisible(b.h)&&!IsIconic(b.h);
+   await ExerciseLayouts(original,ReadOutput(Forms.Screen.FromHandle(b.h)),OtherUnchanged,result);
    var light=new Signal{H=a.h,Pid=a.pid};
    try{
     LocateLight(light,VisibleFrame(a.h),false,Environment.TickCount64);
@@ -68,6 +75,14 @@ partial class Tools {
    var originalDesktops=new SpaceApi().List();
    Check(await EnterLocal(a.h,a.pid),"green full");
    Check(Fits(localFrames[0])&&OtherUnchanged(),"other untouched on entry");
+   var screenA=ReadOutput(Forms.Screen.FromHandle(a.h));var screenB=ReadOutput(Forms.Screen.FromHandle(b.h));
+   var visiting=localFrames[0];
+   Check(await MoveFullWindow(visiting,screenB)&&Fits(visiting)&&visiting.Full==right&&OtherUnchanged()&&
+    spaceOutputs.SequenceEqual(new[]{right}),"move live full screen without moving neighbor");
+   Check(SetWindowPos(a.h,0,left.X,left.Y,left.Width,left.Height,0x14),"external screen move");
+   await DesktopSlide.NextFrame();
+   await CheckDisplayTopology();
+   Check(Fits(visiting)&&visiting.Full==left&&OtherUnchanged()&&spaceOutputs.SequenceEqual(new[]{left}),"follow external move and migrate key routes");
    Check(!await Task.Run(()=>Arrow(right,37)),"Windows editing on empty screen");
    slideTiming=integrated;
    Check(await Task.Run(()=>Arrow(left,37,true)),"Windows Ctrl Left routed with autorepeat");
@@ -84,6 +99,13 @@ partial class Tools {
    Check(await Task.Run(()=>Arrow(left,39))&&await Until(()=>!cycling&&Fits(localFrames[0]),1900),"Mac Ctrl Right");
    pref.MacKeys=false;
    Check(await EnterLocal(c.h,c.pid)&&StoragePresent(localFrames[0])&&Fits(localFrames[1])&&OtherUnchanged(),"two on one screen");
+   // Simulate a modal dialog on the outgoing window. Only disable our test HWND.
+   Check(GetWindowThreadProcessId(c.h,out int owner)!=0&&owner==c.pid,"modal test ownership");
+   EnableWindow(c.h,false);
+   try{
+    Check(!await CycleLocal(left,-1)&&StoragePresent(localFrames[0])&&Fits(localFrames[1])&&OtherUnchanged(),"busy window preserves both spaces");
+   }finally{if(GetWindowThreadProcessId(c.h,out owner)!=0&&owner==c.pid)EnableWindow(c.h,true);}
+   slideTiming=integrated;
    Check(await CycleLocal(left,-1)&&Fits(localFrames[0])&&StoragePresent(localFrames[1])&&OtherUnchanged(),"previous same screen");
    Check(await EnterLocal(b.h,b.pid)&&Fits(localFrames[0])&&Fits(localFrames[2]),"two screens fullscreen");
    var snap=BoundsOf(b.h);var style=GetWindowLongW(b.h,-16);
@@ -93,7 +115,8 @@ partial class Tools {
    Check(await Task.Run(()=>Arrow(right,39))&&await Until(()=>!cycling&&Fits(localFrames[2]),1900)&&Fits(localFrames[1]),"Ctrl Right resumes secondary");
    slideTiming=false;
    result.AddRange(slideProbes);
-   if(integrated)Check(slideProbes.Count==4,"dual-screen panoramas");
+   if(integrated)Check(slideProbes.Count==6,"dual-screen panoramas including parked targets");
+   Check(new SpaceApi().Current==desktopBefore,"Windows desktop unchanged");
    Check(await ReturnLocal(localFrames[2]),"exit secondary");
    await Task.Delay(130);
    Check(OtherUnchanged(),"secondary restored");

@@ -232,6 +232,10 @@ pub fn screen_rect(hwnd: isize) -> Option<(RECT, bool)> {
 pub fn visible_rect(hwnd: isize) -> Option<RECT> {
     let window = HWND(hwnd as *mut _);
     let (whole, _) = screen_rect(hwnd)?;
+    Some(visible_frame(window, whole))
+}
+
+fn visible_frame(window: HWND, whole: RECT) -> RECT {
     let mut rect = RECT::default();
     // SAFETY: `rect` is a valid output of the attribute's size.
     let framed = unsafe {
@@ -242,7 +246,7 @@ pub fn visible_rect(hwnd: isize) -> Option<RECT> {
             size_of::<RECT>() as u32,
         )
     };
-    Some(if framed.is_ok() { rect } else { whole })
+    if framed.is_ok() { rect } else { whole }
 }
 
 /// Whether the program `app_id` (an executable path, as `normalize_id`
@@ -532,9 +536,13 @@ fn recover_browser_z_order_with(
 /// bits in full screen, so measure their content instead of those styles.
 #[must_use]
 pub fn foreground_is_fullscreen(screen: RECT) -> bool {
+    // SAFETY: Read-only query of the active desktop.
+    foreground_fills(unsafe { GetForegroundWindow() }, screen)
+}
+
+fn foreground_fills(hwnd: HWND, screen: RECT) -> bool {
     // SAFETY: Read-only queries on the foreground window.
     unsafe {
-        let hwnd = GetForegroundWindow();
         if hwnd.is_invalid() || is_desktop(hwnd) || is_task_switcher(hwnd) {
             return false;
         }
@@ -567,8 +575,55 @@ pub fn foreground_is_fullscreen(screen: RECT) -> bool {
 /// the menu bar back over a game or video still full screen on the other.
 #[must_use]
 pub fn display_is_fullscreen(screen: RECT) -> bool {
-    foreground_is_fullscreen(screen)
-        || top_window_on(screen).is_some_and(|hwnd| fullscreen_owner_chain(hwnd, screen))
+    display_mode(screen) != DisplayMode::Desktop
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayMode {
+    Desktop,
+    Fullscreen,
+    Space { hwnd: isize, pid: u32 },
+}
+
+/// Only DesktopTools' own independent spaces allow a Dock over full-screen
+/// content. An ordinary F11 window or a game has no matching window property.
+#[must_use]
+pub fn display_mode(screen: RECT) -> DisplayMode {
+    // SAFETY: Keep the same handle from the full-screen test through the PID check.
+    let foreground = unsafe { GetForegroundWindow() };
+    let hwnd = if foreground_fills(foreground, screen) {
+        foreground
+    } else if let Some(top) = top_window_on(screen).filter(|h| fullscreen_owner_chain(*h, screen)) {
+        top
+    } else {
+        return DisplayMode::Desktop;
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{GetPropW, WS_CAPTION};
+    // SAFETY: Read only the PID marker set by DisplaySpaces.cs. Do not
+    // follow a pop-up's owner or dereference the property as a pointer.
+    unsafe {
+        let tag = GetPropW(hwnd, w!("Muelle.DisplayFrame.1")).0 as usize;
+        if tag == 0 {
+            return DisplayMode::Fullscreen;
+        }
+        let mut pid = 0;
+        let mut rect = RECT::default();
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && !is_cloaked(hwnd)
+            && !IsZoomed(hwnd).as_bool()
+            && GetWindowLongW(hwnd, GWL_STYLE) as u32 & WS_CAPTION.0 == 0
+            && GetWindowRect(hwnd, &mut rect).is_ok()
+            && owns_display_space(pid, tag, rect, screen)
+            && fills_screen(hwnd, screen)
+        {
+            return DisplayMode::Space { hwnd: hwnd.0 as isize, pid };
+        }
+    }
+    DisplayMode::Fullscreen
+}
+
+fn owns_display_space(pid: u32, tag: usize, rect: RECT, screen: RECT) -> bool {
+    pid != 0 && tag == pid as usize && rect == screen
 }
 
 /// The highest window in z-order that shows on `screen` and could be an app
@@ -597,8 +652,15 @@ fn top_window_on(screen: RECT) -> Option<HWND> {
                 continue;
             }
             let mut rect = RECT::default();
-            if GetWindowRect(hwnd, &mut rect).is_err() || !intersects(rect, screen) {
+            if GetWindowRect(hwnd, &mut rect).is_err()
+                || !visible_on_display(rect, screen, || visible_frame(hwnd, rect))
+            {
                 continue;
+            }
+            // Our launcher intentionally keeps the Dock available. Do not
+            // look through it and hide the Dock for a game behind it.
+            if is_launcher(hwnd) {
+                return None;
             }
             let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
             if ex & (WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0 | WS_EX_NOACTIVATE.0) != 0 {
@@ -621,7 +683,14 @@ fn top_window_on(screen: RECT) -> Option<HWND> {
 }
 
 fn intersects(a: RECT, b: RECT) -> bool {
-    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+    a.left.max(b.left) < a.right.min(b.right) && a.top.max(b.top) < a.bottom.min(b.bottom)
+}
+
+// A maximized window on an adjacent monitor can spill over by its invisible
+// resize border. Only query DWM for a window that straddles the boundary.
+fn visible_on_display(whole: RECT, screen: RECT, frame: impl FnOnce() -> RECT) -> bool {
+    intersects(whole, screen)
+        && (covers(whole, screen) || covers(screen, whole) || intersects(frame(), screen))
 }
 
 /// Windows' own overlay hosts: input panels, Start, Search, the shell's
@@ -1518,6 +1587,16 @@ mod tests {
     };
 
     #[test]
+    fn space_dock_requires_matching_window_marker_process_and_physical_display() {
+        assert!(owns_display_space(42, 42, SCREEN, SCREEN));
+        assert!(!owns_display_space(42, 0, SCREEN, SCREEN));
+        assert!(!owns_display_space(0, 0, SCREEN, SCREEN));
+        assert!(!owns_display_space(42, 7, SCREEN, SCREEN));
+        let spanning = RECT { left: -1920, ..SCREEN };
+        assert!(!owns_display_space(42, 42, spanning, SCREEN));
+    }
+
+    #[test]
     fn intersects_only_windows_that_reach_into_the_display() {
         let right_display = RECT {
             left: 1920,
@@ -1537,6 +1616,17 @@ mod tests {
         };
         assert!(intersects(maximized, right_display));
         assert!(intersects(maximized, SCREEN));
+        let visible = RECT {
+            left: 0,
+            top: 0,
+            right: 1920,
+            bottom: 1040,
+        };
+        assert!(!visible_on_display(maximized, right_display, || visible));
+        assert!(visible_on_display(maximized, SCREEN, || visible));
+        assert!(visible_on_display(SCREEN, SCREEN, || unreachable!()));
+        let empty = RECT { left: 500, right: 500, ..visible };
+        assert!(!visible_on_display(empty, SCREEN, || unreachable!()));
     }
 
     #[test]
