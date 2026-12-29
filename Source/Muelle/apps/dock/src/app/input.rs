@@ -393,12 +393,6 @@ impl App {
         id: String,
         screen: Option<windows::Win32::Foundation::RECT>,
     ) -> Option<Outside> {
-        let screen = if self.config.dock_apps == muelle_config::DockApps::All {
-            None
-        } else {
-            screen
-        };
-        let windows = self.windows_of_on(&id, screen);
         // As on the Windows taskbar: Shift+click opens another window of the
         // app, Ctrl+Shift+click opens it as administrator.
         // SAFETY: Read-only keyboard state queries.
@@ -415,6 +409,23 @@ impl App {
             } else {
                 Outside::Open(id)
             });
+        }
+        let all = self.config.dock_apps == muelle_config::DockApps::All;
+        let clicked = screen.or_else(|| self.stage.as_ref().map(|s| s.key.screen));
+        let screen = if all { None } else { screen };
+        let mut windows = self.windows_of_on(&id, screen);
+        // A click may arrive before the next window-tracker refresh. Never
+        // bring a parked HWND to the foreground on its storage desktop.
+        windows.retain(|&hwnd| !tracker::hidden_display_frame(hwnd));
+        if windows.is_empty()
+            && let Some(hwnd) = self.tracker.parked_for_click(&id, clicked, all)
+        {
+            // The bridge takes the complete HWND as LPARAM. A failed post
+            // must not unexpectedly launch a second copy of the application.
+            if !crate::desktop_tools::send(20, hwnd) {
+                muelle_shell::log::line("Dock: independent space recall unavailable");
+            }
+            return None;
         }
         if windows.is_empty() && !app_exists(&id) {
             // Uninstalled while the dock was running: it leaves the dock

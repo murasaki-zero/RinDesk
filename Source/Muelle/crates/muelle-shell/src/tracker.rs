@@ -30,7 +30,7 @@ use windows::{
             Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow},
             WindowsAndMessaging::{
                 EnumWindows, FindWindowExW, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, GetClassNameW,
-                GetClientRect, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowPlacement,
+                GetClientRect, GetForegroundWindow, GetPropW, GetWindow, GetWindowLongW, GetWindowPlacement,
                 GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
                 IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW, SM_CXPADDEDBORDER,
                 SM_CXSIZEFRAME, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
@@ -106,20 +106,7 @@ impl WindowTracker {
     /// Optionally includes shell-cloaked windows on other Windows/tiling-WM
     /// workspaces. App-cloaked and inherited-cloak windows remain excluded.
     pub fn list_with_workspaces(&mut self, show_other_workspaces: bool) -> Vec<TrackedWindow> {
-        unsafe extern "system" fn collect(hwnd: HWND, list: LPARAM) -> BOOL {
-            // SAFETY: `list` points to the Vec passed by `list` and remains
-            // alive for the entire synchronous enumeration.
-            unsafe { (*(list.0 as *mut Vec<HWND>)).push(hwnd) };
-            true.into()
-        }
-
-        let mut all: Vec<HWND> = Vec::new();
-        // SAFETY: The Vec pointer remains valid until EnumWindows returns.
-        unsafe {
-            let _ = EnumWindows(Some(collect), LPARAM(&raw mut all as isize));
-        }
-
-        let candidates: Vec<HWND> = all
+        let candidates: Vec<HWND> = top_level_windows()
             .into_iter()
             .filter(|&hwnd| is_app_window(hwnd, show_other_workspaces))
             .collect();
@@ -157,9 +144,11 @@ impl WindowTracker {
             })
             .collect();
 
-        // Remove closed windows because Windows reuses their handles.
+        // Preserve a parked browser's exact profile identity across the
+        // handoff, but never include it in normal previews or activation.
         self.app_ids
-            .retain(|hwnd, _| windows.iter().any(|window| window.hwnd == *hwnd));
+            .retain(|hwnd, _| windows.iter().any(|window| window.hwnd == *hwnd)
+                || hidden_display_frame(*hwnd));
         self.ignored_helpers.retain(|hwnd| {
             candidates
                 .iter()
@@ -167,6 +156,83 @@ impl WindowTracker {
         });
         windows
     }
+
+    /// Called only for a normal Dock click without an ordinary window.
+    /// DesktopTools alone knows which parked frames belong to this desktop.
+    pub fn parked_for_click(&self, app: &str, clicked: Option<RECT>, all: bool) -> Option<isize> {
+        let matches = top_level_windows().into_iter().filter_map(|hwnd| {
+            let raw = hwnd.0 as isize;
+            // SAFETY: Only compare the integer marker, never dereference it.
+            let parked = unsafe { GetPropW(hwnd, w!("Muelle.ParkedDisplay.1")) }.0 as usize;
+            if parked == 0 || display_frame_pid(hwnd)? as usize != parked
+                || cloak_state(hwnd) != DWM_CLOAKED_SHELL
+            {
+                return None;
+            }
+            let screen = crate::system::window_screen(raw)?;
+            if !all && clicked != Some(screen) {
+                return None;
+            }
+            let same_app = match self.app_ids.get(&raw) {
+                Some(cached) => cached == app,
+                None => matches!(resolve_app_id(hwnd), ResolvedApp::Id(id) if id == app),
+            };
+            same_app.then_some((raw, screen))
+        });
+        choose_parked_space(matches, clicked, all)
+    }
+}
+
+fn top_level_windows() -> Vec<HWND> {
+    unsafe extern "system" fn collect(hwnd: HWND, list: LPARAM) -> BOOL {
+        // SAFETY: The caller keeps the Vec alive throughout EnumWindows.
+        unsafe { (*(list.0 as *mut Vec<HWND>)).push(hwnd) };
+        true.into()
+    }
+    let mut all: Vec<HWND> = Vec::new();
+    // SAFETY: EnumWindows is synchronous. Inspect HWNDs outside the callback.
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&raw mut all as isize));
+    }
+    all
+}
+
+fn choose_parked_space(
+    matches: impl Iterator<Item = (isize, RECT)>,
+    clicked: Option<RECT>,
+    all: bool,
+) -> Option<isize> {
+    let mut fallback = None;
+    for (hwnd, screen) in matches {
+        if clicked == Some(screen) {
+            return Some(hwnd);
+        }
+        if all && fallback.is_none() {
+            fallback = Some(hwnd);
+        }
+    }
+    fallback
+}
+
+fn display_frame_pid(hwnd: HWND) -> Option<u32> {
+    // SAFETY: Both operations read scalar properties of this window.
+    unsafe {
+        let tag = GetPropW(hwnd, w!("Muelle.DisplayFrame.1")).0 as usize;
+        if tag == 0 {
+            return None;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        (pid as usize == tag).then_some(pid)
+    }
+}
+
+/// A storage desktop must never be activated as an ordinary workspace.
+/// This also covers the short interval before DesktopTools publishes its route.
+#[must_use]
+pub fn hidden_display_frame(raw: isize) -> bool {
+    let hwnd = HWND(raw as *mut _);
+    display_frame_pid(hwnd).is_some() && cloak_state(hwnd) == DWM_CLOAKED_SHELL
 }
 
 #[must_use]
@@ -598,7 +664,7 @@ pub fn display_mode(screen: RECT) -> DisplayMode {
     } else {
         return DisplayMode::Desktop;
     };
-    use windows::Win32::UI::WindowsAndMessaging::{GetPropW, WS_CAPTION};
+    use windows::Win32::UI::WindowsAndMessaging::WS_CAPTION;
     // SAFETY: Read only the PID marker set by DisplaySpaces.cs. Do not
     // follow a pop-up's owner or dereference the property as a pointer.
     unsafe {
@@ -978,7 +1044,9 @@ fn is_app_window(hwnd: HWND, show_other_workspaces: bool) -> bool {
             return false;
         }
         let cloaked = cloak_state(hwnd);
-        if !workspace_cloak_allowed(cloaked, show_other_workspaces) {
+        if !workspace_cloak_allowed(cloaked, show_other_workspaces)
+            || (cloaked == DWM_CLOAKED_SHELL && display_frame_pid(hwnd).is_some())
+        {
             return false;
         }
         let mut pid = 0u32;
@@ -1585,6 +1653,21 @@ mod tests {
         right: 1920,
         bottom: 1080,
     };
+
+    #[test]
+    fn parked_space_prefers_clicked_display_and_preserves_window_order() {
+        let other = RECT { left: -1920, right: 0, ..SCREEN };
+        let candidates = [(11, other), (12, other), (21, SCREEN), (22, SCREEN)];
+        let pick = |screen, all| choose_parked_space(candidates.into_iter(), screen, all);
+        assert_eq!(pick(Some(SCREEN), true), Some(21));
+        assert_eq!(pick(Some(other), true), Some(11));
+        assert_eq!(pick(Some(SCREEN), false), Some(21));
+        assert_eq!(pick(None, false), None);
+        let remote = [(11, other), (12, other)];
+        assert_eq!(choose_parked_space(remote.into_iter(), Some(SCREEN), false), None);
+        assert_eq!(choose_parked_space(remote.into_iter(), Some(SCREEN), true), Some(11));
+        assert_eq!(choose_parked_space(std::iter::empty(), Some(SCREEN), true), None);
+    }
 
     #[test]
     fn space_dock_requires_matching_window_marker_process_and_physical_display() {

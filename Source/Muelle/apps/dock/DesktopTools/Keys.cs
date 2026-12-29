@@ -93,6 +93,7 @@ partial class Tools {
    if(consumed[k]){consumed[k]=false;return 1;}
    return CallNextHookEx(0,code,message,ptr);
   }
+  if((spaceStrip!=null||k==38)&&RouteStripInput(k))return 1;
   if(k==27&&RouteLayoutEscape())return 1;
   if(k==37&&RouteCenterKey(k,Down(17),Down(18),Down(16),Down(91)||Down(92)))return 1;
   if(k is 37 or 39&&consumed[k])return 1;

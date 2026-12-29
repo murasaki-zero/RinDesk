@@ -116,6 +116,7 @@ partial class Tools {
    slideTiming=false;
    result.AddRange(slideProbes);
    if(integrated)Check(slideProbes.Count==6,"dual-screen panoramas including parked targets");
+   await CheckSpaceStrip(left,right,result);
    Check(new SpaceApi().Current==desktopBefore,"Windows desktop unchanged");
    Check(await ReturnLocal(localFrames[2]),"exit secondary");
    await Task.Delay(130);
@@ -124,7 +125,7 @@ partial class Tools {
    await Task.Delay(130);
    Check(SameFrame(BoundsOf(a.h),original.Original)&&GetWindowLongW(a.h,-16)==original.OriginalStyle&&OtherUnchanged()&&localFrames.Count==0,"exact restore");
    Check(await Until(()=>new SpaceApi().List().SequenceEqual(originalDesktops),2200),"no leftover storage desktops");
-   Check(windows.All(h=>GetPropW(h,DisplayFlag)==0),"all tags cleared");
+   Check(windows.All(h=>GetPropW(h,DisplayFlag)==0&&GetPropW(h,ParkedFlag)==0)&&dockMarkers.Count==0,"all tags cleared");
    Check(!await Task.Run(()=>Arrow(left,37)||Arrow(right,39)),"Windows text arrows restored");
    // Only send window commands to our own temporary process.
    Check(GetWindowThreadProcessId(c.h,out var childPid)!=0&&childPid==c.pid,"command target");

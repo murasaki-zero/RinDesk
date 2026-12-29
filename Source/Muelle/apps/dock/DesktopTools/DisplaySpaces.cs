@@ -32,10 +32,12 @@ partial class Tools {
  static bool RoutesOnDesktop(Guid home,Guid active)=>active!=Guid.Empty&&home==active;
  void PublishSpaceRoutes(Guid active){
   routeDesk=active;
+  PublishParkedWindows(active);
   spaceOutputs=localFrames.Where(f=>RoutesOnDesktop(f.HomeDesk,active)&&OutputCurrent(f)).Select(f=>f.Full).Distinct().ToArray();
  }
  void RefreshSpaceRoutes(bool framesChanged=false){
   if(localFrames.Count==0){
+   PublishParkedWindows(Guid.Empty);
    routeApi=null;routeDesk=Guid.Empty;spaceOutputs=Array.Empty<RectI>();return;
   }
   long now=Environment.TickCount64;
@@ -242,7 +244,7 @@ partial class Tools {
   },0);
   return active;
  }
- async Task<bool> CycleLocal(RectI screen,int step){
+ async Task<bool> CycleLocal(RectI screen,int step,FrameState directTarget=null,bool direct=false){
   PruneLocal();
   var currentDesk=ActiveDesk();
   if(currentDesk!=routeDesk)PublishSpaceRoutes(currentDesk);
@@ -253,6 +255,12 @@ partial class Tools {
   if(frames.Length==0){Note("此屏暂无全屏窗口，点绿色按钮即可添加");return false;}
   var current=CurrentLocal(frames,screen);
   var next=(current+step+frames.Length+1)%(frames.Length+1);
+  if(direct){
+   next=directTarget==null?0:Array.IndexOf(frames,directTarget)+1;
+   if(directTarget!=null&&next==0)return false;
+   if(next==current)return true;
+   step=Math.Sign(next-current);
+  }
   var fg=GetForegroundWindow();
   nint focus=!test&&fg!=0&&Forms.Screen.FromHandle(fg).Bounds==screen?fg:0;
   var target=next>0?frames[next-1]:null;

@@ -73,7 +73,7 @@ partial class Tools {
   if(popup==null||layoutMenu!=popup)return;
   var target=popup.Target;
   bool valid=SameLayoutTarget(popup,GetForegroundWindow())&&ValidLight(target)&&
-   WindowFromPoint(Cursor())==popup.Host.Handle&&(!target.Full||choice is LayoutChoice.Full or LayoutChoice.Move);
+   WindowFromPoint(Cursor())==popup.Host.Handle&&(!target.Full||choice is LayoutChoice.Full or LayoutChoice.Move or LayoutChoice.Overview);
   CloseLayoutMenu();
   if(valid)RunLayout(target,choice,display);
  }
@@ -93,6 +93,10 @@ partial class Tools {
    var others=outputs.Select((d,i)=>(d.DeviceName,Label:d.Primary?"主显示器":$"显示器 {i+1}",d.Bounds))
     .Where(d=>d.DeviceName!=current&&(!s.Full||localFrames.Any(f=>f.H==s.H&&!f.Parked&&Tagged(f)))).ToArray();
    var content=LayoutContents(s.Full,!s.Full&&CanRestoreLayout(s.H),others,(c,d)=>InvokeLayoutMenu(popup,c,d));
+    if(pref.PerDisplay&&spaceOutputs.Contains(screen.Bounds)){
+     var overview=Btn(Centered("本屏空间栏",12,ink,true),()=>InvokeLayoutMenu(popup,LayoutChoice.Overview,null),glassCard,7);
+     overview.Focusable=false;overview.Margin=new(2,4,2,2);content.Children.Add(overview);
+    }
    var sheet=Shell(content,10);
    var root=new Grid{Width=280,UseLayoutRounding=true};
    System.Windows.Documents.TextElement.SetFontFamily(root,new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI"));

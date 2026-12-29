@@ -206,6 +206,7 @@ partial class Tools {
  }
  void TickLights(){
   if(test)return;
+  if(spaceStrip!=null){if(lights.Count!=0||layoutMenu!=null)ClearLights();return;}
   if(!pref.Lights){if(lights.Count>0||layoutMenu!=null)ClearLights();return;}
   var now=Environment.TickCount64;var active=GetForegroundWindow();
   if(active==0||selection!=null){if(lights.Count>0)ClearLights();return;}

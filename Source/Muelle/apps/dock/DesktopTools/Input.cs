@@ -59,7 +59,10 @@ partial class Tools {
   return true;
  }
  nint WheelAction(int code,nint msg,nint ptr){
-  if(code>=0&&(int)msg is 0x201 or 0x204 or 0x207 or 0x20B)LayoutPointerDown(ptr);
+  if(code>=0&&(int)msg is 0x201 or 0x204 or 0x207 or 0x20B){
+   LayoutPointerDown(ptr);
+   if(spaceStrip!=null)StripPointerDown(ptr);
+  }
   if(code>=0&&wheelMode!=0&&((int)msg is 0x20A or 0x20E)&&!Down(17)&&!Down(91)&&!Down(92)){
    int x=Marshal.ReadInt32(ptr),y=Marshal.ReadInt32(ptr,4);
    int mods=(Down(16)?4:0)|(Down(1)?1:0)|(Down(2)?2:0)|(Down(4)?16:0);
@@ -122,7 +125,7 @@ partial class Tools {
   var clock=new DispatcherTimer(DispatcherPriority.Background){Interval=TimeSpan.FromMilliseconds(66)};
   var last=Cursor();int reversals=0,direction=0,inside=-1;long change=0,entered=0,until=0;
   clock.Tick+=(_,_)=>{
-   DesktopOutside();TickLights();
+   DesktopOutside();TickSpaceStrip();TickLights();
    if(!pref.Shake&&!pref.Corners&&cursorWin==null)return;
    var pt=Cursor();long now=Environment.TickCount64;
    if(pref.Shake){

@@ -1,6 +1,6 @@
 using RectI=System.Drawing.Rectangle;
 partial class Tools {
- enum LayoutChoice { Left,Right,Top,Bottom,TopLeft,TopRight,BottomLeft,BottomRight,Center,Fill,Restore,Full,Move }
+ enum LayoutChoice { Left,Right,Top,Bottom,TopLeft,TopRight,BottomLeft,BottomRight,Center,Fill,Restore,Full,Move,Overview }
  // Only retain geometry and process identity, and only until the window is
  // manually moved or closed. A run of consecutive tiles has one undo point.
  sealed record LayoutOrigin(FrameState Before,RectI Last);
@@ -98,6 +98,7 @@ partial class Tools {
   if(!ValidLight(signal))return;
   var h=signal.H;
   if(choice==LayoutChoice.Full){ToggleWindow(h);return;}
+  if(choice==LayoutChoice.Overview){OpenSpaceStrip(Forms.Screen.FromHandle(h).Bounds);return;}
   if(signal.Full&&choice==LayoutChoice.Move){
    spaceBusy=true;
    try{

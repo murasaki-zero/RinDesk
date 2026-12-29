@@ -63,6 +63,7 @@ class Prefs {
  public bool DesktopStacks{get;set;}=true;
  public bool MacKeys{get;set;}
  public bool PerDisplay{get;set;}=true;
+ public bool SpaceStrip{get;set;}=true;
  public bool Lights{get;set;}=true;
  public bool AltTab{get;set;}
  public bool Reverse{get;set;}
@@ -274,7 +275,7 @@ partial class Tools:Application {
   }
   Option("桌面分类堆栈","主屏右侧，滚轮浏览，单击展开并定位。关闭后恢复原图标。",pref.DesktopStacks,v=>{pref.DesktopStacks=v;if(v)Attach();else Detach();});
   Option("Mac 键位  ·  Alt + 反引号","左 Alt 为 ⌘，右 Alt 为 ⌥。Ctrl + 左右切桌面，Win 仍打开开始菜单。",pref.MacKeys,v=>{pref.MacKeys=v;Later(50,Settings);});
-  Option("窗口红绿灯","绿色切换全屏，右 Alt 点绿色可最大化或还原。按住 Shift 暂时隐藏。全屏时移到左上角显示。",pref.Lights,v=>{pref.Lights=v;if(!v)ClearLights();});
+  Option("窗口红绿灯","悬停或右键绿灯可平铺和移屏，单击切换全屏，右 Alt 点绿灯可最大化。Shift 暂时隐藏。",pref.Lights,v=>{pref.Lights=v;if(!v)ClearLights();});
   var independent=Switch(pref.PerDisplay);
   independent.Click+=async(_,_)=>{
    bool enable=independent.IsChecked==true;
@@ -288,6 +289,7 @@ partial class Tools:Application {
   var explain=T("Ctrl + ← / → 切换指针所在屏幕，其他屏幕保持原样。关闭前将恢复独立全屏窗口。",11.5,muted);
   explain.TextWrapping=TextWrapping.Wrap;explain.Margin=new(0,3,0,0);
   p.Children.Add(Card(Row(Stack(T("每块屏幕独立切换",13,ink,true),explain),independent),11));
+  if(pref.PerDisplay&&pref.MacKeys)Option("本屏空间栏  ·  Ctrl + ↑","当前屏有独立全屏应用时打开，拖动排序。关闭后保留原有快捷键。",pref.SpaceStrip,v=>pref.SpaceStrip=v);
   var sub=T(pref.PerDisplay?"Ctrl + ← / →  切换当前屏":(pref.MacKeys?"Ctrl":"Win + Ctrl")+" + ← / →  切换所有屏幕",12,muted);
   sub.Margin=new(0,4,0,0);
   var combo=keys.Contains(8)?"Ctrl + Alt + Shift + F":"Ctrl + Alt + Enter";
@@ -316,6 +318,12 @@ partial class Tools:Application {
   }
  }
  nint Msg(nint hwnd,int msg,nint wp,nint lp,ref bool handled){
+  if(msg==0x8137&&wp==20){
+   handled=true;
+   var owner=GetForegroundWindow();uint input=InputStamp();
+   Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(()=>RecallDockWindow(lp,owner,input)));
+   return 0;
+  }
   if(msg==0x8137){handled=true;int k=(int)wp,v=(int)lp;Dispatcher.BeginInvoke(()=>DispatchAction(k,v));}
   if(msg==0x312){handled=true;switch((int)wp){
    case 1:SwitchLayout();break;case 2:Stacks();break;case 3:History();break;case 4:RequestShot(true);break;case 5:Settings();break;case 6:RequestShot(false);break;case 7:case 8:ToggleSpace();break;
@@ -362,6 +370,8 @@ partial class Tools:Application {
   Later(3800,()=>Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(PrimeCenter)));
  }
  protected override void OnExit(ExitEventArgs e){
+  PublishParkedWindows(Guid.Empty);
+  CloseSpaceStrip();
   StopMovie(true);RestoreIndicator();StopBanners();ClearLights();StopDesk();ReleaseHooks();if(bridge!=null){foreach(int k in keys)UnregisterHotKey(bridge.Handle,k);bridge.Dispose();}
   base.OnExit(e);
  }
