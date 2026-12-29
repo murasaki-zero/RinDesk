@@ -1,28 +1,87 @@
-# RinDesk
+<h1 align="center">RinDesk</h1>
 
-**Windows 11 x64 桌面套件** · [下载安装包](https://github.com/murasaki-zero/RinDesk/releases/latest/download/RinDesk-Setup.exe) · [版本记录和校验文件](https://github.com/murasaki-zero/RinDesk/releases) · [使用说明](Source/Kit/使用说明.txt) · [源码构建](BUILD.md)
+<p align="center">
+  在 Windows 11 上，用程序坞启动应用，用台前调度切换窗口组，用顶栏查看系统状态。
+</p>
 
-RinDesk 把程序坞、顶部菜单栏、台前调度和桌面工具放进一个控制台。可以只启用需要的组件，也可以从控制台停用套件或恢复安装前的设置。
+<p align="center">
+  <strong><a href="https://github.com/murasaki-zero/RinDesk/releases/latest/download/RinDesk-Setup.exe">下载 Windows x64 安装包</a></strong>
+  · <a href="https://github.com/murasaki-zero/RinDesk/releases">版本记录</a>
+  · <a href="#install">安装与恢复</a>
+  · <a href="Source/Kit/使用说明.txt">使用说明</a>
+  · <a href="BUILD.md">源码构建</a>
+</p>
 
-## 功能
+![RinDesk 桌面套件，通知中心并排显示天气和内存，下方是世界时钟](docs/screenshots/cover.png)
 
-| 模块 | 可以做什么 |
-| --- | --- |
-| 程序坞与菜单栏 | 固定应用、悬停放大、聚焦搜索、音乐控制、AI 用量和多屏状态栏 |
-| 台前调度 | 用浮动侧栏切换窗口组，按显示器独立管理 |
-| 通知与控制中心 | 选择小、中、大组件，拖动排序，并排放置小组件，调节亮度、音量和系统深浅色 |
-| 桌面工具 | 分类堆叠、窗口按钮、全屏空间、截图录屏、剪贴板历史、快捷键和指针 |
-| 性能面板 | CPU、GPU、内存和磁盘详情，可选本机进程内存历史 |
-| 玻璃效果 | 顶栏弹窗支持浅色与深色 D3D11 着色器。打开时采集背景，移动指针时更新边缘折射和高光，静止时不持续绘制 |
+RinDesk 把桌面工具集中在一个控制台里。你可以只用程序坞和顶栏，也可以打开台前调度、桌面堆叠和快捷键。程序坞、台前调度、键位、鼠标指针和登录启动均可单独配置，控制台也能恢复安装前的设置。
 
-## 安装
+## 桌面一览
 
-1. 从 [Releases](https://github.com/murasaki-zero/RinDesk/releases/latest) 下载 **RinDesk-Setup.exe**。GitHub 自动生成的 Source code 压缩包用于查看和构建源码。
-2. 如已运行独立版 Muelle、Stage Manager for Windows 或 PageKeyLauncher，请先退出并关闭对应的旧自启动项，避免两套程序同时管理桌面。
-3. 用日常 Windows 账户打开安装器，选择组件并安装。安装目录为 `%LOCALAPPDATA%\RinDeskKit`。程序坞、台前调度、键位、鼠标指针和登录启动均可单独配置。
-4. 再次打开安装包可进入控制台。卸载时用控制台或 Windows「已安装的应用」恢复备份。建议先导出重要偏好。
+以下图片来自 RinDesk 运行界面和组件预览。为保护隐私，部分界面使用演示背景和示例数据。点击图片可以查看大图。
 
-安装包未使用代码签名证书。可在下载目录运行下方命令，将结果与同一版本的 [SHA256SUMS.txt](https://github.com/murasaki-zero/RinDesk/releases/latest/download/SHA256SUMS.txt) 比对。
+### 从程序坞到顶栏
+
+| 程序坞 · 悬停放大 | 顶栏 · 内存压力 |
+| :---: | :---: |
+| ![鼠标悬停在 Edge 图标上，邻近图标平滑放大](docs/screenshots/dock.png) | ![顶栏内存压力指示灯和最近 60 秒的用量曲线](docs/screenshots/topbar.png) |
+| 固定常用应用，分别调整图标大小和放大幅度。 | 看圆灯判断内存压力，点开百分比查看最近一分钟的变化。 |
+
+顶栏支持多屏显示、聚焦搜索、音乐控制和 AI 用量。浅色和深色弹窗都使用 D3D11 渲染玻璃效果。打开弹窗时采集背景，移动指针时更新边缘折射与高光，静止时停止连续绘制。
+
+### 通知中心与控制中心
+
+| 日常视图 | 编辑组件 | 控制中心 |
+| :---: | :---: | :---: |
+| ![天气、内存、世界时钟、通知与月历](docs/screenshots/center.png) | ![小中大三档尺寸及添加组件入口](docs/screenshots/widgets.png) | ![控制中心深浅色切换、双屏亮度、音量与媒体按钮](docs/screenshots/control.png) |
+| 两个小组件可以并排，月历独占一行。 | 拖动卡片排序，选小、中、大，或从底部添加组件。 | 分别调节主副屏亮度，切换系统深浅色，控制音乐和音量。 |
+
+### 整理文件与窗口
+
+| 桌面堆叠 | 台前调度 |
+| :---: | :---: |
+| ![按文件类型整理的桌面堆叠和右侧分类图标](docs/screenshots/stacks.png) | ![台前调度侧边栏设置，包含宽度、间距、位置和倾斜角度](docs/screenshots/stage.png) |
+| 按类型归拢文稿、图片、文件夹等，点击分类展开。 | 在侧边栏切换窗口组。每块显示器独立管理，可选固定或浮动显示。 |
+
+### 截图与录屏
+
+| 窗口截图 | 区域录屏 |
+| :---: | :---: |
+| ![截图工具的窗口选择和截取按钮](docs/screenshots/studio-window.png) | ![录制选区及倒计时和鼠标指针选项](docs/screenshots/studio-options.png) |
+| 选择整个屏幕、窗口或自定义区域。 | 可设置倒计时和鼠标指针，录制为无声 MP4。 |
+
+<details>
+<summary><strong>展开查看桌面设置与剪贴板历史</strong></summary>
+
+| 桌面交互 | 剪贴板历史 |
+| :---: | :---: |
+| ![窗口按钮、全屏、键位和滚动设置](docs/screenshots/settings.png) | ![剪贴板中的示例文本、图片和文件](docs/screenshots/clipboard.png) |
+| 按需启用窗口红绿灯、独立全屏、自然滚动和放大指针。 | 选择条目重新复制，历史记录由 Windows 管理。 |
+
+</details>
+
+### 卡顿排查
+
+先从顶栏打开**性能详情**，查看 CPU、内存和 GPU 占用排行。如果需要在重启后回看卡顿时刻，提前在控制台开启**内存压力历史**。下次打开历史页，选择上次开机记录，点击「压力峰值」或直接点选图表上的时间。
+
+<p align="center">
+  <img src="docs/screenshots/metrics.png" alt="实时网速、温度、磁盘和进程排行" width="28%">
+  <img src="docs/screenshots/history.png" alt="示例内存压力时间线和选中时刻的进程列表" width="69%">
+</p>
+
+<a id="install"></a>
+## 安装与恢复
+
+1. 前往 [最新版本](https://github.com/murasaki-zero/RinDesk/releases/latest) 下载 **RinDesk-Setup.exe**。GitHub 自动生成的 Source code 压缩包用于查看和构建源码。
+2. 如果正在使用独立版 Muelle、Stage Manager for Windows 或 PageKeyLauncher，请先退出并关闭对应的旧自启动项，避免重复管理桌面。
+3. 用日常 Windows 账户运行安装器，选择组件和登录启动选项，点击「一键安装并启动」。默认安装到 `%LOCALAPPDATA%\RinDeskKit`。
+4. 再次打开安装包即可进入控制台。卸载前建议导出重要偏好，再通过控制台或 Windows「已安装的应用」卸载并恢复备份。
+
+| 选择组件 | 桌面与交互 | 快捷键 |
+| :---: | :---: | :---: |
+| ![控制台选择安装组件](docs/screenshots/MainTab.png) | ![调整程序坞图标、动画和多屏菜单栏](docs/screenshots/DeskTab.png) | ![设置 Mac 键位和 F 区快捷键](docs/screenshots/KeyTab.png) |
+
+**安装包尚未签名。** 在下载目录运行以下命令，将输出与同一版本的 [SHA256SUMS.txt](https://github.com/murasaki-zero/RinDesk/releases/latest/download/SHA256SUMS.txt) 比对。
 
 ```powershell
 Get-FileHash .\RinDesk-Setup.exe -Algorithm SHA256
@@ -32,12 +91,12 @@ Get-FileHash .\RinDesk-Setup.exe -Algorithm SHA256
 
 | 快捷键 | 作用 |
 | --- | --- |
-| Ctrl + Alt + ← | 通知中心 |
-| Alt + Shift + M | 桌面工具设置 |
-| Alt + Shift + D | 桌面堆叠 |
-| Alt + Shift + 4 / 5 | 区域或窗口截图 |
-| Ctrl + Alt + Enter | 进入或退出全屏 |
-| Ctrl + F | 聚焦搜索，可能与应用内查找冲突，可在 Muelle 设置中修改 |
+| <kbd>Ctrl + Alt + ←</kbd> | 通知中心 |
+| <kbd>Alt + Shift + M</kbd> | 桌面工具设置 |
+| <kbd>Alt + Shift + D</kbd> | 桌面堆叠 |
+| <kbd>Alt + Shift + 4 / 5</kbd> | 区域或窗口截图 |
+| <kbd>Ctrl + Alt + Enter</kbd> | 进入或退出全屏 |
+| <kbd>Ctrl + F</kbd> | 聚焦搜索，可能与应用内查找冲突，可在 Muelle 设置中修改 |
 
 ## 隐私与兼容性
 
