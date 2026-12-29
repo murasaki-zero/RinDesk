@@ -44,7 +44,21 @@ use super::{
     window::{ISLAND_HOOK_WINDOW, hit_zones, outside_click_proc},
 };
 
+// Control Center is click-opened. Only pin it while outside clicks can
+// dismiss it on this display, otherwise keep the pointer-leave fallback.
+fn keep_center_open(panel: Option<Island>, owns_outside_clicks: bool) -> bool {
+    panel == Some(Island::Center) && owns_outside_clicks
+}
+
 impl MenuBar {
+    fn holds_center(&self) -> bool {
+        keep_center_open(
+            self.panel,
+            self.outside_click_hook.is_some()
+                && ISLAND_HOOK_WINDOW.load(Ordering::Relaxed) == self.hwnd.0 as isize,
+        )
+    }
+
     /// The pointer reached the top edge or left the bar.
     pub fn hover(&mut self, gfx: &Gfx, inside: bool) -> Result<()> {
         if (self.volume_drag.is_some()
@@ -59,7 +73,7 @@ impl MenuBar {
             self.cancel_island_hover();
         }
         // A notice keeps the bar down until it is answered or expires.
-        if !inside && self.holds_notice() {
+        if !inside && (self.holds_notice() || self.holds_center()) {
             return Ok(());
         }
         if !inside && self.panel.is_some() {
@@ -330,12 +344,14 @@ impl MenuBar {
         } else {
             self.triggers_span
         };
-        if self.panel.is_some() && (x < span.left || x >= span.right) {
-            self.dismiss_island(gfx)?;
-        } else if self.panel_exit.is_some() && self.panel.is_some() {
-            // Pointer moved back into the island/panel while it was closing:
-            // catch it mid-air and spring it smoothly back to full scale!
-            self.catch_closing_panel(gfx)?;
+        // An explicit close (Escape, outside click, or the button again)
+        // must also finish if the pointer moves back during the animation.
+        if self.panel.is_some() && !self.holds_center() {
+            if x < span.left || x >= span.right {
+                self.dismiss_island(gfx)?;
+            } else if self.panel_exit.is_some() {
+                self.catch_closing_panel(gfx)?;
+            }
         }
         self.update_status_tip(x, y);
         self.update_island_hover(x, y)?;
@@ -817,5 +833,26 @@ impl MenuBar {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod center_tests {
+    use super::{Island, keep_center_open};
+
+    #[test]
+    fn center_stays_open_only_on_the_display_receiving_outside_clicks() {
+        assert!(keep_center_open(Some(Island::Center), true));
+        assert!(!keep_center_open(Some(Island::Center), false));
+        for panel in [
+            None,
+            Some(Island::Music),
+            Some(Island::Usage),
+            Some(Island::Volume),
+            Some(Island::Stats(0)),
+            Some(Island::Notice),
+        ] {
+            assert!(!keep_center_open(panel, true));
+        }
     }
 }

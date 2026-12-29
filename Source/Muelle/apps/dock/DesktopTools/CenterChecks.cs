@@ -33,7 +33,48 @@ partial class Tools {
   if(!await Until(()=>list.Children.Count==1)||list.Children[0]!=b||removed!=1)throw new Exception("wrong notification");
   w.Close();result.Add("dismiss one of two simulated notices OK");
  }
+ void CheckCardActions(List<string> result){
+  if(!test)throw new InvalidOperationException("Widget checks require test mode");
+  var c=new CenterSurface{Win=Float(404),Order=new(){"clock","calendar","disk"},Scroll=new()};
+  c.Scroll.Content=c.Body;
+  c.Scroll.VerticalScrollBarVisibility=ScrollBarVisibility.Hidden;
+  foreach(string id in c.Order){c.Cards[id]=new Border();c.Sizes[id]=0;}
+  void Verify(bool ok,string name){if(!ok)throw new Exception("Widget "+name);}
+  void Menu(string id,string header){
+   var item=c.Slots[id].ContextMenu.Items.OfType<MenuItem>().Single(x=>Equals(x.Header,header));
+   item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+  }
+  IEnumerable<Button> Buttons(DependencyObject root){
+   if(root is Button b){yield return b;yield break;}
+   foreach(var el in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>())
+    foreach(var item in Buttons(el))yield return item;
+  }
+  try{
+   InstallCards(c);
+   c.Scroll.Measure(new Size(384,125));c.Scroll.Arrange(new Rect(0,0,384,125));c.Scroll.UpdateLayout();
+   var clock=c.Slots["clock"];var shift=(TranslateTransform)clock.RenderTransform;
+   int Target(double x,double y)=>DropIndex(c,clock,new Point(x,y),shift);
+   shift.X=200;
+   Verify(Target(260,40)==1&&Target(20,40)==0,"drag hit testing uses original positions");
+   Verify(Target(-1,40)==-1&&Target(390,40)==-1&&Target(20,141)==-1,"reject outside and clipped rows");
+   Menu("clock","编辑组件");
+   Verify(c.Editing&&CardKeyTarget(c,"clock",Key.Right)==1&&CardKeyTarget(c,"calendar",Key.Left)==0,"paired keys");
+   Verify(CardKeyTarget(c,"calendar",Key.Right)==-1&&CardKeyTarget(c,"disk",Key.Left)==-1,"no horizontal row crossing");
+   c.CancelDrag=()=>c.CancelDrag=null;
+   Verify(CancelCardAction(c)&&c.Editing&&c.CancelDrag==null,"escape cancels drag first");
+   Verify(CancelCardAction(c)&&!c.Editing&&!CancelCardAction(c),"escape finishes editing then closes");
+   Menu("clock","移除世界时钟");Menu("disk","移除系统盘");Menu("calendar","移除日历");
+   Verify(c.Order.Count==0&&c.Body.Children.Count==1,"empty layout");
+   Buttons(c.Body).Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   var add=Buttons(c.Body).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="添加世界时钟");
+   add.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+   Verify(c.Editing&&c.Order.SequenceEqual(new[]{"clock"})&&SizeOf(c,"clock")==0,"restore last hidden card with size");
+   Menu("clock","完成编辑");Verify(!c.Editing,"finish from menu");
+   result.Add("widget menu, empty layout, keyboard, cancel and drag bounds OK");
+  }finally{c.Win.Close();}
+ }
  async Task CheckCenterSurface(List<string> result){
+  CheckCardActions(result);
   var w=Float(404);
   w.ShowActivated=false;w.Topmost=false;w.Left=-13000;w.Top=-14000;w.Title="Muelle.CenterSurfaceCheck";
   var d=Display;

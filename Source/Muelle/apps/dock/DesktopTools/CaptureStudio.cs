@@ -8,11 +8,12 @@ partial class Tools {
   readonly Tools app;
   readonly RectI bounds;
   RectI monitor,choice,prior;
-  int mode=1,drag=-1,delay;
+  int mode=1,delay;
   bool copy,closed,counting,includeMouse=true,waiting;
   bool Video=>mode>=3;
   bool Region=>mode is 2 or 4;
-  Pixel anchor;
+  AreaDrag drag;
+  readonly Dictionary<RectI,RectI> regions=new();
   ShotCandidate pressed,target;
   List<ShotCandidate> hits=new();
   readonly Window win;
@@ -48,17 +49,32 @@ partial class Tools {
    win.Content=new Viewbox{Stretch=Stretch.Fill,Child=surface};
    win.PreviewKeyDown+=(_,e)=>{
     if(e.Key==Key.Escape){e.Handled=true;if(menu.IsVisible)HideOptions();else Close();return;}
-    if(counting||e.IsRepeat||drag!=-1||Keyboard.Modifiers!=ModifierKeys.None)return;
+    if(counting)return;
+    if(drag!=null){
+     if(e.Key==Key.Space){e.Handled=true;if(!e.IsRepeat)Pan(true);}
+     return;
+    }
+    if(Region&&!menu.IsVisible&&Mouse.Captured==null&&
+       Nudge(choice,monitor,e.Key,Keyboard.Modifiers,out var moved)){
+     e.Handled=true;
+     if(choice!=moved){choice=moved;Draw();stage.Cursor=ShapeFor(Part(choice,Cursor()));}
+     return;
+    }
+    if(e.IsRepeat||Keyboard.Modifiers!=ModifierKeys.None)return;
     if(e.Key==Key.Enter){e.Handled=true;if(menu.IsVisible)HideOptions();else Commit();}
     else if(e.Key==Key.Space&&!Video){e.Handled=true;Change(mode==1?2:1);}
     else if(e.Key>=Key.D1&&e.Key<=Key.D5){e.Handled=true;Change(e.Key-Key.D1);}
    };
+   win.PreviewKeyUp+=(_,e)=>{if(e.Key==Key.Space&&drag!=null){e.Handled=true;Pan(false);}};
    win.MouseRightButtonDown+=(_,_)=>Close();
    win.MouseMove+=(_,_)=>Move(Cursor());
    win.PreviewMouseLeftButtonUp+=(_,_)=>{if(!stage.IsMouseOver&&!stage.IsMouseCaptured){pressed=null;waiting=false;}};
    stage.MouseLeftButtonDown+=(_,e)=>{e.Handled=true;Press(Cursor(),e.ClickCount);};
    stage.MouseLeftButtonUp+=(_,e)=>{e.Handled=true;Release(Cursor());};
-   stage.LostMouseCapture+=(_,_)=>{drag=-1;waiting=false;pressed=null;};
+   stage.LostMouseCapture+=(_,_)=>{
+    if(drag!=null&&!closed&&!counting){choice=prior;Draw();}
+    drag=null;waiting=false;pressed=null;
+   };
    win.Deactivated+=(_,_)=>{if(!closed)Close();};
    win.Closing+=(_,_)=>{closed=true;refresh.Stop();if(app.selection==win)app.selection=null;};
    win.Closed+=(_,_)=>{if(stage.IsMouseCaptured)stage.ReleaseMouseCapture();win.Content=null;};
@@ -81,7 +97,7 @@ partial class Tools {
   ShotCandidate Hit(Pixel p)=>hits.FirstOrDefault(i=>i.Frame.Contains(p));
   void Change(int which){
    if(counting||closed)return;
-   mode=which;pressed=null;drag=-1;waiting=false;
+   mode=which;pressed=null;drag=null;waiting=false;
    menu.Visibility=hint.Visibility=Visibility.Collapsed;
    if(mode==1){
     hits=ShotWindows(bounds);
@@ -89,6 +105,11 @@ partial class Tools {
    }
    if(Region&&choice.IsEmpty)DefaultRegion();
    Draw();UpdateBar();
+  }
+  void VisitMonitor(RectI other){
+   if(choice.Width>=12&&choice.Height>=12&&monitor.Contains(choice))regions[monitor]=choice;
+   monitor=other;
+   if(!regions.TryGetValue(other,out choice)&&Region)DefaultRegion();
   }
   void DefaultRegion(){
    int w=monitor.Width*3/5,h=monitor.Height*3/5;
@@ -123,10 +144,23 @@ partial class Tools {
    return r.Contains(p)?8:9;
   }
   static Cursor ShapeFor(int part)=>part switch {0 or 4=>Cursors.SizeNWSE,2 or 6=>Cursors.SizeNESW,1 or 5=>Cursors.SizeNS,3 or 7=>Cursors.SizeWE,8=>Cursors.SizeAll,_=>Cursors.Cross};
+  static RectI ShiftArea(RectI r,RectI limit,int dx,int dy)=>new(
+   Math.Clamp(r.X+dx,limit.Left,limit.Right-r.Width),
+   Math.Clamp(r.Y+dy,limit.Top,limit.Bottom-r.Height),r.Width,r.Height);
+  static bool Nudge(RectI r,RectI limit,Key key,ModifierKeys modifiers,out RectI moved){
+   moved=r;
+   if(modifiers is not (ModifierKeys.None or ModifierKeys.Shift))return false;
+   int step=modifiers==ModifierKeys.Shift?10:1;
+   int dx=key==Key.Left?-step:key==Key.Right?step:0;
+   int dy=key==Key.Up?-step:key==Key.Down?step:0;
+   if(dx==0&&dy==0)return false;
+   moved=ShiftArea(r,limit,dx,dy);
+   return true;
+  }
   static RectI Resize(RectI r,RectI limit,Pixel start,Pixel p,int part){
+   if(part==8)return ShiftArea(r,limit,p.X-start.X,p.Y-start.Y);
    p=new(Math.Clamp(p.X,limit.Left,limit.Right),Math.Clamp(p.Y,limit.Top,limit.Bottom));
    if(part==9)return RectBetween(start,p,limit);
-   if(part==8)return new(Math.Clamp(r.Left+p.X-start.X,limit.Left,limit.Right-r.Width),Math.Clamp(r.Top+p.Y-start.Y,limit.Top,limit.Bottom-r.Height),r.Width,r.Height);
    int x=r.Left,y=r.Top,right=r.Right,bottom=r.Bottom;
    if(part is 0 or 6 or 7)x=Math.Min(p.X,right-12);
    if(part is 2 or 3 or 4)right=Math.Max(p.X,x+12);
@@ -134,10 +168,45 @@ partial class Tools {
    if(part is 4 or 5 or 6)bottom=Math.Max(p.Y,y+12);
    return RectI.FromLTRB(x,y,right,bottom);
   }
+  // Keep both ends of a reverse selection. After a pan hits an edge the
+  // physical pointer can be away from the active corner or resize handle.
+  public sealed class AreaDrag {
+   readonly RectI limit;
+   Pixel anchor,active,last;
+   RectI current;
+   public readonly int Part;
+   public bool Panning;
+   public AreaDrag(RectI limit,Pixel p,int part=9,RectI selection=default){
+    this.limit=limit;Part=part;
+    anchor=last=p;
+    active=part<8?Grip(selection,part):p;
+    current=part==9?new RectI(p.X,p.Y,0,0):selection;
+   }
+   public RectI At(Pixel p){
+    if(last==p)return current;
+    int dx=p.X-last.X,dy=p.Y-last.Y;
+    if(Panning||Part==8){
+     var moved=Resize(current,limit,last,p,8);
+     anchor.Offset(moved.X-current.X,moved.Y-current.Y);
+     active.Offset(moved.X-current.X,moved.Y-current.Y);
+     current=moved;
+    }else{
+     active.Offset(dx,dy);
+     current=Resize(current,limit,anchor,active,Part);
+     if(Part<8)active=Grip(current,Part);
+    }
+    last=p;
+    return current;
+   }
+  }
+  void Pan(bool held){
+   choice=drag.At(Cursor());drag.Panning=held;Draw();
+   stage.Cursor=ShapeFor(held?8:drag.Part);
+  }
   void Move(Pixel p){
    if(closed||counting)return;
-   if(stage.IsMouseCaptured&&drag>=0){
-    choice=Resize(prior,monitor,anchor,p,drag);Draw();stage.Cursor=ShapeFor(drag);return;
+   if(stage.IsMouseCaptured&&drag!=null){
+    choice=drag.At(p);Draw();stage.Cursor=ShapeFor(drag.Panning?8:drag.Part);return;
    }
    if(!stage.IsMouseOver||menu.IsVisible){
     if(mode==1)paint();
@@ -145,7 +214,7 @@ partial class Tools {
    }
    if(!monitor.Contains(p)&&!waiting){
     var other=Forms.Screen.FromPoint(p).Bounds;
-    if(other.Contains(p)){monitor=other;choice=RectI.Empty;if(Region)DefaultRegion();Position();Draw();}
+    if(other.Contains(p)){VisitMonitor(other);Position();Draw();}
    }
    if(mode==1){
     var found=Hit(p);
@@ -158,9 +227,9 @@ partial class Tools {
    if(menu.IsVisible){HideOptions();return;}
    Move(p);
    if(Region){
-    drag=Part(choice,p);prior=choice;anchor=p;
-    if(drag==8&&count>1&&!Video){Commit();return;}
-    if(!stage.CaptureMouse())drag=-1;
+    int part=Part(choice,p);prior=choice;
+    if(part==8&&count>1&&!Video){Commit();return;}
+    if(stage.CaptureMouse())drag=new AreaDrag(monitor,p,part,choice);
    }else if(!Video){
     waiting=true;pressed=mode==1?Hit(p):null;
    }
@@ -168,10 +237,10 @@ partial class Tools {
   void Release(Pixel p){
    if(counting||closed)return;
    if(Region){
-    if(drag<0)return;
-    choice=Resize(prior,monitor,anchor,p,drag);
+    if(drag==null)return;
+    choice=drag.At(p);
     if(choice.Width<(Video?32:12)||choice.Height<(Video?32:12))choice=prior;
-    drag=-1;stage.ReleaseMouseCapture();Draw();Move(p);return;
+    drag=null;stage.ReleaseMouseCapture();Draw();Move(p);return;
    }
    if(Video||!waiting)return;
    waiting=false;

@@ -59,10 +59,12 @@ partial class Tools {
     var b=modes[i]=Tool(Glyph(i),names[i],56,()=>Change(which));
     b.MouseEnter+=(_,_)=>{
      if(menu.IsVisible||counting)return;
-     hintText.Text=names[which];hint.Visibility=Visibility.Visible;
-     hint.Measure(new Size(290,90));
+     hintText.Text=which is 2 or 4?names[which]+"  ·  拖动时按住空格平移\n方向键微调  ·  按住 Shift 每次移动 10 像素":names[which];
+     hint.Visibility=Visibility.Visible;
+     hint.Measure(new Size(320,90));
      var pt=b.TranslatePoint(new Point(b.ActualWidth/2,0),surface);
-     Canvas.SetLeft(hint,pt.X-hint.DesiredSize.Width/2);
+     Canvas.SetLeft(hint,Math.Clamp(pt.X-hint.DesiredSize.Width/2,monitor.X-bounds.X,
+       Math.Max(monitor.X-bounds.X,monitor.Right-bounds.X-hint.DesiredSize.Width)));
      Canvas.SetTop(hint,Canvas.GetTop(bar)-hint.DesiredSize.Height-9);
     };
     b.MouseLeave+=(_,_)=>hint.Visibility=Visibility.Collapsed;

@@ -1710,6 +1710,15 @@ fn play_modes(
     ])
 }
 
+fn center_track_subtitle(artist: &str, playing: bool) -> std::borrow::Cow<'_, str> {
+    match (artist.trim(), playing) {
+        ("", true) => "正在播放".into(),
+        ("", false) => "已暂停".into(),
+        (name, true) => name.into(),
+        (name, false) => format!("已暂停 · {name}").into(),
+    }
+}
+
 impl MenuBar {
     pub(super) fn draw_center(&mut self, gfx:&Gfx, layers:&VisualCollection, g:IslandGeometry, look:&Look) -> Result<()> {
         use muelle_shell::status::Network;
@@ -1789,7 +1798,8 @@ impl MenuBar {
         if let Some(t)=&look.track {
             let label=gfx.text_brush_fitted(track_title(t),g.scale,13.,true,ink,px(141.))?;
             add_visual(c,layers,&label.brush.cast()?,px(28.),px(356.),label.width,label.height)?;
-            let sub=gfx.text_brush_fitted(if t.artist.is_empty(){"正在播放"}else{&t.artist},g.scale,11.,false,ink,px(141.))?;
+            let subtitle = center_track_subtitle(&t.artist, t.playing);
+            let sub = gfx.text_brush_fitted(&subtitle, g.scale, 11., false, ink, px(141.))?;
             add_visual(c,layers,&sub.brush.cast()?,px(28.),px(380.),sub.width,sub.height)?.SetOpacity(0.72)?;
             for (j,(icon,action)) in [(TransportGlyph::Previous,MediaControl::Previous),(if t.playing{TransportGlyph::Pause}else{TransportGlyph::Play},MediaControl::PlayPause),(TransportGlyph::Next,MediaControl::Next)].into_iter().enumerate(){
                 let x=px(196.+j as f32*42.);
@@ -1809,5 +1819,18 @@ impl MenuBar {
             self.island_hits.push(g.hit(px(x),px(y),px(94.),px(37.),IslandAction::Center(3+j)));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod center_tests {
+    use super::center_track_subtitle;
+
+    #[test]
+    fn center_track_subtitle_matches_the_transport_state() {
+        assert_eq!(center_track_subtitle("", true), "正在播放");
+        assert_eq!(center_track_subtitle("   ", false), "已暂停");
+        assert_eq!(center_track_subtitle("乐队", true), "乐队");
+        assert_eq!(center_track_subtitle("乐队", false), "已暂停 · 乐队");
     }
 }

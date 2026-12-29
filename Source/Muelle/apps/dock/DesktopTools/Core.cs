@@ -272,7 +272,7 @@ partial class Tools:Application {
    var label=T(desc,11.5,muted);label.TextWrapping=TextWrapping.Wrap;label.Margin=new(0,3,0,0);
    p.Children.Add(Card(Row(Stack(T(s,13,ink,true),label),check),11));
   }
-  Option("桌面分类堆栈","主屏右侧，单击向左展开。关闭后恢复原图标。",pref.DesktopStacks,v=>{pref.DesktopStacks=v;if(v)Attach();else Detach();});
+  Option("桌面分类堆栈","主屏右侧，滚轮浏览，单击展开并定位。关闭后恢复原图标。",pref.DesktopStacks,v=>{pref.DesktopStacks=v;if(v)Attach();else Detach();});
   Option("Mac 键位  ·  Alt + 反引号","左 Alt 为 ⌘，右 Alt 为 ⌥。Ctrl + 左右切桌面，Win 仍打开开始菜单。",pref.MacKeys,v=>{pref.MacKeys=v;Later(50,Settings);});
   Option("窗口红绿灯","绿色切换全屏。按住 Shift 暂时隐藏按钮，松开后恢复。全屏时移到左上角显示。",pref.Lights,v=>{pref.Lights=v;if(!v)ClearLights();});
   Option("每块屏幕独立切换","鼠标所在屏有全屏窗口时，两种键位都可用 Ctrl + ← / → 切换。退出全部全屏后恢复 Windows 按词移动。",pref.PerDisplay,v=>{pref.PerDisplay=v;Later(50,Settings);});
@@ -288,7 +288,7 @@ partial class Tools:Application {
   Option("平滑滚动","渐进滚动，部分应用可能不支持小步长",pref.Smooth,v=>pref.Smooth=v);
   Option("晃动放大指针","快速左右晃动鼠标，可在双屏定位",pref.Shake,v=>pref.Shake=v);
   Option("音量和亮度浮窗","音量显示在当前屏幕顶部岛下方，亮度显示在底部",pref.Hud,v=>{pref.Hud=v;if(!v){hud?.Hide();RestoreIndicator();}});
-  Option("截图预览","4 框选，5 悬停选窗后单击截图。缩略图可拖到聊天窗口。",pref.SnapPreview,v=>pref.SnapPreview=v);
+  Option("截图预览","4 框选，5 打开截图工具栏。拖动时按住空格平移选区。",pref.SnapPreview,v=>pref.SnapPreview=v);
   Option("右上角通知横幅","普通通知使用 Mac 样式。带回复或操作的通知保留系统按钮。",pref.TopBanners,v=>{pref.TopBanners=v;if(v)StartBanners();else StopBanners();});
   Option("触发角","左上调度中心，右上通知中心，左下桌面堆栈，右下显示桌面。停留 0.6 秒",pref.Corners,v=>pref.Corners=v);
   p.Children.Add(Card(Row(Stack(T("通知中心",13,ink,true),T("Ctrl + Alt + ←   ·   两种键位通用",12,muted)),Link("打开",CalendarPanel)),11));

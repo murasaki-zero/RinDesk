@@ -32,31 +32,40 @@ partial class Tools {
    var shade=new System.Windows.Shapes.Path{Fill=B("#66050B18"),IsHitTestVisible=false};
    var outer=new RectangleGeometry(new Rect(0,0,area.Width,area.Height));shade.Data=outer;
    var frame=new System.Windows.Shapes.Rectangle{Stroke=white,StrokeThickness=1.5,IsHitTestVisible=false};
-   var size=T("拖动框选  ·  Esc 取消",13,white,true);var flag=Card(size,8,B("#DD172234"),9);flag.IsHitTestVisible=false;
+   var size=T("拖动框选  ·  按住空格平移  ·  Esc 取消",13,white,true);var flag=Card(size,8,B("#DD172234"),9);flag.IsHitTestVisible=false;
    surface.Children.Add(shade);surface.Children.Add(frame);surface.Children.Add(flag);
    w.Content=new Viewbox{Stretch=Stretch.Fill,Child=surface};
-   Drawing.Point? anchor=null;
+   CaptureStudio.AreaDrag drag=null;
    void Paint(){
     var pt=Cursor();
-    if(anchor.HasValue){
-     var r=RectBetween(anchor.Value,pt,area);
+    if(drag!=null){
+     var r=drag.At(pt);
      var box=new Rect(r.X-area.X,r.Y-area.Y,r.Width,r.Height);
      shade.Data=new CombinedGeometry(GeometryCombineMode.Exclude,outer,new RectangleGeometry(box));
      Canvas.SetLeft(frame,box.X);Canvas.SetTop(frame,box.Y);frame.Width=box.Width;frame.Height=box.Height;
      size.Text=$"{r.Width} × {r.Height} px";
     }
-    Canvas.SetLeft(flag,Math.Clamp(pt.X-area.X+16,0,area.Width-174));Canvas.SetTop(flag,Math.Clamp(pt.Y-area.Y+19,0,area.Height-50));
+    flag.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+    Canvas.SetLeft(flag,Math.Clamp(pt.X-area.X+16,0,Math.Max(0,area.Width-flag.DesiredSize.Width-6)));
+    Canvas.SetTop(flag,Math.Clamp(pt.Y-area.Y+19,0,Math.Max(0,area.Height-flag.DesiredSize.Height-6)));
+   }
+   void Pan(bool held){
+    Paint();drag.Panning=held;w.Cursor=held?Cursors.SizeAll:Cursors.Cross;
    }
    w.Closing+=(_,_)=>{if(selection==w)selection=null;};
    w.Closed+=(_,_)=>{if(w.IsMouseCaptured)w.ReleaseMouseCapture();w.Content=null;surface.Background=null;};
-   w.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape)w.Close();};
+   w.PreviewKeyDown+=(_,e)=>{
+    if(e.Key==Key.Escape){e.Handled=true;w.Close();}
+    else if(e.Key==Key.Space&&drag!=null){e.Handled=true;if(!e.IsRepeat)Pan(true);}
+   };
+   w.PreviewKeyUp+=(_,e)=>{if(e.Key==Key.Space&&drag!=null){e.Handled=true;Pan(false);}};
    w.MouseRightButtonDown+=(_,_)=>w.Close();
    w.Deactivated+=(_,_)=>{if(selection==w){selection=null;w.Close();}};
-   w.MouseLeftButtonDown+=(_,_)=>{anchor=Cursor();w.CaptureMouse();Paint();};
+   w.MouseLeftButtonDown+=(_,_)=>{if(w.CaptureMouse()){drag=new CaptureStudio.AreaDrag(area,Cursor());Paint();}};
    w.MouseMove+=(_,_)=>Paint();
    w.MouseLeftButtonUp+=(_,_)=>{
-    if(!anchor.HasValue||selection!=w)return;
-    var r=RectBetween(anchor.Value,Cursor(),area);w.ReleaseMouseCapture();w.Close();
+    if(drag==null||selection!=w)return;
+    var r=drag.At(Cursor());drag=null;w.ReleaseMouseCapture();w.Close();
     if(r.Width<3||r.Height<3)return;
     var crop=new CroppedBitmap(src,new Int32Rect(r.X-area.Left,r.Y-area.Top,r.Width,r.Height));
     int stride=(crop.PixelWidth*crop.Format.BitsPerPixel+7)/8;

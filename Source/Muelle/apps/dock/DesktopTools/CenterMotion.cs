@@ -13,6 +13,7 @@ partial class Tools {
   public Dictionary<string,FrameworkElement> Cards=new();
   public Dictionary<string,Action> Updates=new();
   public bool Editing;
+  public Action CancelDrag;
   public StackPanel Notices;
   public TranslateTransform Slide=new();
   public Action<DateTime> Tick;
@@ -61,6 +62,7 @@ partial class Tools {
   };
   w.Deactivated+=(_,_)=>{if(panel==w)HideCenter(true);};
   w.Closed+=(_,_)=>{
+   c.CancelDrag?.Invoke();
    c.Session++;c.Clock.Stop();c.ReleaseGlass?.Invoke();c.ReleaseGlass=null;
    if(panel==w){panel=null;current=null;}
    if(center==c)center=null;
@@ -172,6 +174,7 @@ partial class Tools {
  }
  void HideCenter(bool animate){
   var c=center;if(c==null||panel!=c.Win)return;
+  c.CancelDrag?.Invoke();
   panel=null;current=null;noticeGeneration++;noticeBody=null;
   int session=++c.Session;
   c.Entering=false;c.Leaving=true;c.Clock.Stop();c.Root.IsHitTestVisible=false;

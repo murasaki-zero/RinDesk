@@ -1,7 +1,27 @@
 using RectI=System.Drawing.Rectangle;
 partial class Tools {
  partial class CaptureStudio {
+  public static void CheckMovement(Action<bool,string> check){
+   var screen=new RectI(-1920,-80,1920,1080);
+   var drag=new AreaDrag(screen,new(-600,480));
+   var r=drag.At(new(-920,320));
+   check(r==new RectI(-920,320,320,160),"reverse area selection");
+   drag.Panning=true;
+   check(drag.At(new(-980,520))==new RectI(-980,520,320,160),"space moves both ends");
+   check(drag.At(new(-100,980))==new RectI(-320,840,320,160),"space clamps without shrinking");
+   drag.Panning=false;
+   check(drag.At(new(-100,980))==new RectI(-320,840,320,160),"space release keeps area");
+   check(drag.At(new(-120,960))==new RectI(-340,820,340,180),"resume drawing from translated corner");
+   var grip=new AreaDrag(screen,new(-920,320),0,r);
+   grip.Panning=true;grip.At(new(-910,315));grip.Panning=false;
+   check(grip.At(new(-900,325))==new RectI(-900,325,310,150),"resume grip resize after space");
+   check(Nudge(r,screen,Key.Right,ModifierKeys.None,out var moved)&&moved.X==r.X+1,"one pixel nudge");
+   check(Nudge(r,screen,Key.Up,ModifierKeys.Shift,out moved)&&moved.Y==r.Y-10,"shift nudge");
+   check(Nudge(screen,screen,Key.Down,ModifierKeys.Shift,out moved)&&moved==screen,"nudge stays on monitor");
+   check(!Nudge(r,screen,Key.Left,ModifierKeys.Control,out _)&&!Nudge(r,screen,Key.Enter,ModifierKeys.None,out _),"unrelated shortcuts pass through");
+  }
   public static void CheckPalette(Tools owner,Action<bool,string> check){
+   CheckMovement(check);
    foreach(var output in Forms.Screen.AllScreens){
     var b=output.Bounds;
     var monitor=MonitorFromPoint(new(b.Left+b.Width/2,b.Top+b.Height/2),0);
@@ -34,6 +54,10 @@ partial class Tools {
    check(Resize(initial,dual,new(-1800,92),new(-2173,12),8)==new RectI(-1920,0,330,209),"move stays on monitor");
    check(Resize(initial,dual,new(-1547,269),new(-1127,521),4)==new RectI(-1877,60,750,461),"drag corner");
    check(MovieCrop(dual,initial)==new RectI(43,60,330,208)&&MovieCrop(dual,dual)==new RectI(0,0,1920,1080),"native size and even crop on negative-origin display");
+   var first=ui.choice;
+   ui.VisitMonitor(dual);check(dual.Contains(ui.choice)&&ui.choice.Width>0,"new monitor default area");
+   ui.choice=initial;ui.VisitMonitor(screen);check(ui.choice==first,"restore first monitor area");
+   ui.VisitMonitor(dual);check(ui.choice==initial,"restore second monitor area");
    ui.Close();
   }
  }

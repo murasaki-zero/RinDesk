@@ -1,4 +1,29 @@
 partial class Tools {
+ void CheckStackPeek(Action<bool,string> check){
+  var cursor=new StackCursor();
+  check(!cursor.Scroll(40,3)&&!cursor.Scroll(40,3)&&cursor.Scroll(40,3)&&cursor.Index==0,"one smooth notch");
+  check(!cursor.Scroll(80,3)&&cursor.Scroll(-120,3)&&cursor.Index==2,"reverse and wrap");
+  cursor.Reset();
+  check(cursor.Index==-1&&!cursor.Scroll(120,0)&&cursor.Scroll(-240,3)&&cursor.Index==1,"reset and multiple steps");
+  var saved=groups;int oldPage=page,oldY=baseY;
+  try{
+   var files=systemDirs.Select(x=>new DeskEntry(x.title,x.id,true)).ToList();
+   groups=new(){{"系统",files}};
+   var strip=DrawStrip();
+   var cell=(Border)strip.Children[0];
+   var browse=(Action<int>)cell.Tag;
+   object hint=cell.ToolTip;
+   browse(-120);
+   check(cell.ToolTip.ToString().Contains(files[2].Title),"reverse peek without launching");
+   cell.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,0){RoutedEvent=UIElement.MouseLeaveEvent});
+   check(cell.ToolTip==hint,"leaving restores category");
+   DrawFiles(files,1,2,2);
+   check(page==1,"locate preview on second page");
+   for(int i=1;i<8;i++)groups.Add(i.ToString(),files);
+   baseY=topY+500;
+   check(StripScale<1&&StripHeight==500,"short display fits the full strip");
+  }finally{groups=saved;page=oldPage;baseY=oldY;}
+ }
  [DllImport("user32",CharSet=CharSet.Unicode)]static extern nint FindWindowW(string cls,string title);
  static void Render(string file,Window w){
    var box=(FrameworkElement)w.Content;
@@ -21,6 +46,7 @@ partial class Tools {
    Check(RectBetween(new(2400,600),new(1700,150),new(0,0,3840,1080))==new Drawing.Rectangle(1700,150,700,450),"dual rectangle");
    var sampleImage=BitmapSource.Create(128,80,96,96,PixelFormats.Bgr32,null,Enumerable.Repeat((byte)166,128*80*4).ToArray(),128*4);
    Preview(sampleImage,Display,true);Preview(sampleImage,Display,false);
+   CheckStackPeek(Check);
    ReadGroups();var rail=Float(118);rail.Content=DrawStrip();Render("rail",rail);rail.Close();
    var onDesk=Float(118);
    onDesk.Content=new Border{Background=new LinearGradientBrush(Color.FromRgb(213,199,255),Color.FromRgb(36,79,151),80),Child=DrawStrip()};

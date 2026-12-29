@@ -64,7 +64,13 @@ partial class Tools {
     MaxHeight=Math.Min(853,Math.Max(265,display.Bounds.Height/scale-184)),PanningMode=PanningMode.VerticalOnly};
   var root=new Border{Padding=new(10,7,10,4),Child=Stack(title,view),Background=Brushes.Transparent};
   w.Content=root;
-  w.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape)CloseCenter();};
+  w.PreviewKeyDown+=(_,e)=>{
+   if(e.Key!=Key.Escape)return;
+   e.Handled=true;
+   if(e.IsRepeat)return;
+   if(center?.Win==w&&CancelCardAction(center))return;
+   CloseCenter();
+  };
   return w.AllowsTransparency;
  }
 }

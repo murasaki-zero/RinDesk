@@ -76,6 +76,10 @@ partial class Tools {
  int rowH=99,topY,rightX,baseY,capacity,baseX;
  double factor=1;
  int P(double n)=>(int)Math.Round(n*factor);
+ // Keep all categories above the Dock even on short or high-DPI displays.
+ // File grids retain their normal size; only the category rail scales down.
+ double StripScale=>baseY<=topY||groups.Count==0?1:Math.Min(1,(baseY-topY)/(factor*rowH*groups.Count));
+ int StripHeight=>P(StripScale*rowH*groups.Count);
  static readonly (string title,string id,string icon)[] systemDirs={
    ("此电脑","shell:MyComputerFolder","\uE7F8"),("回收站","shell:RecycleBinFolder","\uE74D"),("控制面板","shell:ControlPanelFolder","\uE713")};
  static string FileTitle(string f)=>Path.GetExtension(f).Equals(".lnk",StringComparison.OrdinalIgnoreCase)||Path.GetExtension(f).Equals(".url",StringComparison.OrdinalIgnoreCase)?Path.GetFileNameWithoutExtension(f):Path.GetFileName(f);
@@ -109,6 +113,10 @@ partial class Tools {
  }
  Canvas DrawStrip(){
   var strip=new Canvas{Width=118,Height=rowH*groups.Count};
+  if(StripScale<1){
+   strip.LayoutTransform=new ScaleTransform(StripScale,StripScale);
+   strip.HorizontalAlignment=HorizontalAlignment.Right;
+  }
   int n=0;
   foreach(var pair in groups){
    string group=pair.Key;var entries=pair.Value;
@@ -122,7 +130,10 @@ partial class Tools {
    Canvas.SetLeft(badge,64);Canvas.SetTop(badge,2);art.Children.Add(badge);
    var label=Caption(group,108,true);
    var back=new Border{Child=label,Padding=new(1,0,1,2),HorizontalAlignment=HorizontalAlignment.Center};
-   var cell=DeskButton(Stack(art,back),$"{group} · {entries.Count} 项，右键设置",expanded==group,()=>Expand(expanded==group?null:group),Settings);
+   var peek=new StackCursor();
+   var cell=DeskButton(Stack(art,back),$"{group} · {entries.Count} 项，滚动浏览，右键设置",expanded==group,
+    ()=>Expand(expanded==group?null:group,selection:peek.Index),Settings);
+   if(expanded!=group)WireStackPeek(cell,art,icon,badge,count,label,entries,peek);
    cell.Width=116;cell.Height=rowH-2;Canvas.SetTop(cell,n++*rowH);strip.Children.Add(cell);
   }
   return strip;
@@ -135,14 +146,16 @@ partial class Tools {
    Expand(null);
   }catch{Note("文件无法打开，请检查关联或权限");}
  }
- Canvas DrawFiles(List<DeskEntry> files,int rows,int cols){
+ Canvas DrawFiles(List<DeskEntry> files,int rows,int cols,int selection=-1){
   var canvas=new Canvas{Width=112*cols,Height=rowH*rows+42};
-  int size=rows*cols, pages=(files.Count+size-1)/size;page=Math.Clamp(page,0,pages-1);
+  int size=rows*cols, pages=(files.Count+size-1)/size;
+  page=selection>=0&&selection<files.Count?selection/size:Math.Clamp(page,0,pages-1);
   int i=0;
   foreach(var entry in files.Skip(page*size).Take(size)){
    var art=DeskIcon(entry,43);art.HorizontalAlignment=HorizontalAlignment.Center;art.Margin=new(0,3,0,5);
    var label=Caption(entry.Title,100,false);
-   var cell=DeskButton(Stack(art,new Border{Child=label,Background=B("#600F1626"),CornerRadius=new(6),Padding=new(2,0,2,1)}),entry.Title,false,()=>Launch(entry),()=>Launch(entry,true));
+   bool selected=page*size+i==selection;
+   var cell=DeskButton(Stack(art,new Border{Child=label,Background=selected?blue:B("#600F1626"),CornerRadius=new(6),Padding=new(2,0,2,1)}),entry.Title,selected,()=>Launch(entry),()=>Launch(entry,true));
    cell.Width=108;cell.Height=rowH-1;
    Canvas.SetTop(cell,(i%rows)*rowH);Canvas.SetLeft(cell,(cols-1-i/rows)*112+2);canvas.Children.Add(cell);i++;
   }
@@ -217,7 +230,7 @@ partial class Tools {
   };
   files.BeginAnimation(UIElement.OpacityProperty,clock);
  }
- void Expand(string name,int index=0,bool animate=true){
+ void Expand(string name,int index=0,bool animate=true,int selection=-1){
   if(dockStacks==null)return;
   bool motion=animate&&MotionEnabled;
   if(name==null&&motion&&expanded!=null&&itemsLayer?.RootVisual is Canvas old&&old.Children.Count>0&&old.Children[0].RenderTransform is TransformGroup){
@@ -235,11 +248,11 @@ partial class Tools {
   if(name!=null&&groups.TryGetValue(name,out var group)&&group.Count>0){
    expanded=name;page=index;
    var rows=Math.Min(capacity,group.Count);int cols=Math.Min(Math.Max(2,(rightX-baseX-P(36))/P(112)),(group.Count+rows-1)/rows);
-   int source=topY+P(groups.Keys.ToList().IndexOf(name)*rowH);
+   int source=topY+P(groups.Keys.ToList().IndexOf(name)*rowH*StripScale);
    int y=Math.Max(topY,Math.Min(source,baseY-P(rows*rowH+45)));
-   var files=DrawFiles(group,rows,cols);
+   var files=DrawFiles(group,rows,cols,selection);
    itemsLayer=Layer(host,rightX-P(112*cols+6),y,P(112*cols),P(rowH*rows+42),"Muelle.StackItems");
-   stackAnchor=(source-y)/factor+rowH*.5;
+   stackAnchor=(source-y)/factor+rowH*StripScale*.5;
    itemsLayer.RootVisual=files;
    if(motion&&!paging)FlowStack(files,stackAnchor,true);
    ShowLayer(itemsLayer);
@@ -254,7 +267,7 @@ partial class Tools {
  void RefreshStrip(){
   if(dockStacks==null)return;
   string old=expanded;int pg=page;Collapse();ReadGroups();
-  if(!SetWindowPos(dockStacks.Handle,0,0,0,P(118),P(rowH*groups.Count),0x12))throw new InvalidOperationException();
+  if(!SetWindowPos(dockStacks.Handle,0,0,0,P(118),StripHeight,0x12))throw new InvalidOperationException();
   Expand(old,pg,false);
  }
  async void Attach(){
@@ -270,7 +283,8 @@ partial class Tools {
    rowH=Math.Min(103,(int)((baseY-topY)/factor/8));if(rowH<86)rowH=86;
    capacity=Math.Max(2,(baseY-topY-P(46))/P(rowH));
    ReadGroups();
-   dockStacks=Layer(host,rightX,topY,P(118),P(rowH*groups.Count),"Muelle.DesktopStacks");
+   dockStacks=Layer(host,rightX,topY,P(118),StripHeight,"Muelle.DesktopStacks");
+   dockStacks.AddHook(StackWheel);
    dockStacks.RootVisual=DrawStrip();ShowLayer(dockStacks);
    if(deskTest)ReportDesk("show "+dockStacks.Handle+" style "+GetWindowLongW(dockStacks.Handle,-20).ToString("X"));
    if(watched!=l){

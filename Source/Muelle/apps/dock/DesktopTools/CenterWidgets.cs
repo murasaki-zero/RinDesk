@@ -13,6 +13,8 @@ partial class Tools {
  }
  static void LoadLayout(CenterSurface c){
   c.Order=DefaultCards.ToList();
+  // Render checks count the default panels. Never depend on the user's layout.
+  if(test&&!centerProbe)return;
   try{
    var json=File.ReadAllText(LayoutFile);
    var saved=json.TrimStart().StartsWith("[")?new LayoutData{Order=JsonSerializer.Deserialize<List<string>>(json)}:JsonSerializer.Deserialize<LayoutData>(json);
@@ -114,6 +116,7 @@ partial class Tools {
   }
  }
  void InstallCards(CenterSurface c){
+  c.CancelDrag?.Invoke();
   // Detach before reparenting: cards retain clock state, calendar selection and notices.
   foreach(var id in c.Slots.Keys.Except(c.Order))foreach(var lens in Faces(c.Slots[id])){
    lens.Box=Rect.Empty;
@@ -125,7 +128,7 @@ partial class Tools {
   c.Slots.Clear();c.Body.Children.Clear();
   if(c.Editing){
    var reset=Btn(Centered("恢复默认",12,blue,true),()=>ChangeCards(c,DefaultCards.ToList(),new()),B("#CCFFFFFF"),6);
-   c.Body.Children.Add(Tile(Row(T("拖动卡片排序，点选尺寸",13,ink,true),reset),new(12,6,10,6)));
+   c.Body.Children.Add(Tile(Row(T("拖动或用方向键排序，点选尺寸",13,ink,true),reset),new(12,6,10,6)));
   }
   Grid row=null;
   foreach(string id in c.Order){
@@ -163,7 +166,18 @@ partial class Tools {
    var item=new MenuItem{Header=SizeLabels[i]+"号",IsChecked=SizeOf(c,id)==i};
    item.Click+=(_,_)=>ResizeCard(c,id,size);menu.Items.Add(item);
   }
+  menu.Items.Add(new Separator());
+  var edit=new MenuItem{Header=c.Editing?"完成编辑":"编辑组件"};
+  edit.Click+=(_,_)=>ToggleCards(c);menu.Items.Add(edit);
+  var remove=new MenuItem{Header="移除"+Catalog[id].title};
+  remove.Click+=(_,_)=>RemoveCard(c,id);menu.Items.Add(remove);
   return menu;
+ }
+ void RemoveCard(CenterSurface c,string id){
+  int index=c.Order.IndexOf(id);
+  if(index<0)return;
+  ChangeCards(c,c.Order.Where(k=>k!=id).ToList());
+  if(c.Editing&&c.Order.Count>0)c.Slots[c.Order[Math.Min(index,c.Order.Count-1)]].Focus();
  }
  FrameworkElement EditTools(CenterSurface c,string id){
   var group=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center};
@@ -175,7 +189,7 @@ partial class Tools {
    btn.ToolTip=label;System.Windows.Automation.AutomationProperties.SetName(btn,label);
    group.Children.Add(btn);
   }
-  group.Children.Add(CenterIcon("\uE738","移除"+Catalog[id].title,()=>ChangeCards(c,c.Order.Where(k=>k!=id).ToList()),26));
+  group.Children.Add(CenterIcon("\uE738","移除"+Catalog[id].title,()=>RemoveCard(c,id),26));
   group.Margin=new(0,-6,0,10);
   return group;
  }
@@ -191,9 +205,14 @@ partial class Tools {
   if(!c.Editing&&panel==c.Win)RefreshCenter(c,false);
   c.Scroll.ScrollToHome();
  }
+ bool CancelCardAction(CenterSurface c){
+  if(c.CancelDrag!=null){c.CancelDrag();return true;}
+  if(!c.Editing)return false;
+  ToggleCards(c);return true;
+ }
  void ChangeCards(CenterSurface c,List<string> order,Dictionary<string,int> sizes=null){
   sizes??=c.Sizes;
-  try{SaveCards(order,sizes);}
+  try{if(!test)SaveCards(order,sizes);}
   catch(Exception e)when(e is IOException or UnauthorizedAccessException){Note("暂时无法保存组件排列");return;}
   var old=c.Sizes;c.Sizes=sizes;c.Order=order;
   foreach(string id in Catalog.Keys)if(old.GetValueOrDefault(id,1)!=SizeOf(c,id))RefreshCard(c,id);
@@ -203,35 +222,52 @@ partial class Tools {
   if(from==to||from<0||from>=c.Order.Count||to<0||to>=c.Order.Count)return;
   var next=c.Order.ToList();string id=next[from];next.RemoveAt(from);next.Insert(to,id);ChangeCards(c,next);
  }
+ static int CardKeyTarget(CenterSurface c,string id,Key key){
+  int i=c.Order.IndexOf(id);
+  if(i<0)return -1;
+  int dest=key switch{Key.Up or Key.Left=>i-1,Key.Down or Key.Right=>i+1,_=>-1};
+  if(dest<0||dest>=c.Order.Count)return -1;
+  // Horizontal moves only swap the two small cards sharing a row.
+  if(key is Key.Left or Key.Right){
+   var slot=c.Slots[id];
+   if(slot.Parent is not Grid row||c.Slots[c.Order[dest]].Parent!=row)return -1;
+  }
+  return dest;
+ }
+ static bool InCardViewport(CenterSurface c,Point p)=>
+  p.X>=0&&p.X<c.Scroll.ActualWidth&&p.Y>=0&&p.Y<c.Scroll.ActualHeight;
  static int DropIndex(CenterSurface c,Grid slot,Point p,TranslateTransform shift){
-   int dest=-1;
-   double best=double.MaxValue;
+   if(!InCardViewport(c,c.Body.TranslatePoint(p,c.Scroll)))return -1;
    for(int i=0;i<c.Order.Count;i++){
     var other=c.Slots[c.Order[i]];
     var pos=other.TranslatePoint(new Point(),c.Body);
     if(other==slot)pos-=new Vector(shift.X,shift.Y);
-    double dx=p.X-pos.X-other.ActualWidth/2,dy=p.Y-pos.Y-other.ActualHeight/2;
-    double cost=dx*dx+dy*dy;
-    if(p.X>=pos.X&&p.X<pos.X+other.ActualWidth&&p.Y>=pos.Y&&p.Y<pos.Y+other.ActualHeight)cost=-1;
-    if(cost<best){best=cost;dest=i;}
+    if(p.X>=pos.X&&p.X<pos.X+other.ActualWidth&&p.Y>=pos.Y&&p.Y<pos.Y+other.ActualHeight)return i;
    }
-   return dest;
+   return -1;
  }
  void WireDrag(CenterSurface c,string id,Grid slot){
-  Point start=default;bool armed=false;int dest=-1;
+  Point start=default;bool armed=false,dragging=false;int dest=-1;
   var shift=new TranslateTransform();slot.RenderTransform=shift;
   var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(22)};
   if(c.Editing){
    slot.Cursor=Cursors.SizeAll;slot.Focusable=true;
+   System.Windows.Automation.AutomationProperties.SetName(slot,Catalog[id].title+"，方向键排序，Delete 移除");
    slot.PreviewKeyDown+=(_,e)=>{
-    if(e.Key is not (Key.Up or Key.Down))return;
-    int i=c.Order.IndexOf(id);e.Handled=true;
-    MoveCard(c,i,i+(e.Key==Key.Up?-1:1));
+    if(!slot.IsKeyboardFocused||Keyboard.Modifiers!=ModifierKeys.None||c.CancelDrag!=null)return;
+    if(e.Key==Key.Delete){e.Handled=true;if(!e.IsRepeat)RemoveCard(c,id);return;}
+    if(e.Key is not (Key.Up or Key.Down or Key.Left or Key.Right))return;
+    e.Handled=true;
+    MoveCard(c,c.Order.IndexOf(id),CardKeyTarget(c,id,e.Key));
     c.Slots[id].Focus();
+    c.Slots[id].BringIntoView();
    };
   }
   void Reset(){
-   armed=false;timer.Stop();shift.X=shift.Y=0;slot.Opacity=1;
+   if(!armed)return;
+   armed=dragging=false;timer.Stop();c.CancelDrag=null;
+   if(slot.IsMouseCaptured)slot.ReleaseMouseCapture();
+   shift.X=shift.Y=0;slot.Opacity=1;dest=-1;
    foreach(var s in c.Slots.Values){s.Background=Brushes.Transparent;Panel.SetZIndex(s,0);}
    if(slot.Parent is Grid row)Panel.SetZIndex(row,0);
   }
@@ -245,33 +281,41 @@ partial class Tools {
    if(dest>=0&&c.Order[dest]!=id)c.Slots[c.Order[dest]].Background=B("#AF258BFF");
   }
   timer.Tick+=(_,_)=>{
-   if(!slot.IsMouseCaptured||!slot.IsLoaded){Reset();return;}
-   double y=Mouse.GetPosition(c.Scroll).Y;
+   if(!slot.IsMouseCaptured||!slot.IsLoaded||Mouse.LeftButton!=MouseButtonState.Pressed){Reset();return;}
+   var point=Mouse.GetPosition(c.Scroll);
+   if(!InCardViewport(c,point))return;
+   double y=point.Y;
    if(y<32||y>c.Scroll.ActualHeight-32){
     c.Scroll.ScrollToVerticalOffset(c.Scroll.VerticalOffset+(y<32?-10:10));Track();
    }
   };
   slot.PreviewMouseLeftButtonDown+=(_,e)=>{
-   armed=false;
+   if(c.CancelDrag!=null||(!c.Editing&&e.StylusDevice!=null))return;
    for(var x=e.OriginalSource as DependencyObject;x!=null&&x!=slot;x=x is Visual?VisualTreeHelper.GetParent(x):LogicalTreeHelper.GetParent(x))
     if(x is ButtonBase or System.Windows.Controls.Primitives.ScrollBar)return;
    if(c.Editing)slot.Focus();
-   start=e.GetPosition(c.Body);armed=true;
+   if(!slot.CaptureMouse())return;
+   start=e.GetPosition(c.Body);armed=true;c.CancelDrag=Reset;
   };
   slot.PreviewMouseMove+=(_,e)=>{
-   if(!armed||e.LeftButton!=MouseButtonState.Pressed)return;
-   if(!slot.IsMouseCaptured){
-    if((e.GetPosition(c.Body)-start).Length<7||!slot.CaptureMouse())return;
+   if(!armed)return;
+   if(!slot.IsMouseCaptured||e.LeftButton!=MouseButtonState.Pressed){Reset();return;}
+   if(!dragging){
+    if((e.GetPosition(c.Body)-start).Length<7)return;
+    dragging=true;
     dest=-1;Panel.SetZIndex(slot,9);if(slot.Parent is Grid row)Panel.SetZIndex(row,9);
     slot.Opacity=.82;timer.Start();
    }
    Track();e.Handled=true;
   };
   slot.LostMouseCapture+=(_,_)=>Reset();
-  slot.Unloaded+=(_,_)=>{timer.Stop();armed=false;};
+  slot.Unloaded+=(_,_)=>Reset();
   slot.PreviewMouseLeftButtonUp+=(_,e)=>{
-   armed=false;if(!slot.IsMouseCaptured)return;
-   e.Handled=true;Track();slot.ReleaseMouseCapture();MoveCard(c,c.Order.IndexOf(id),dest);
+   if(!armed)return;
+   if(!dragging||!slot.IsMouseCaptured){Reset();return;}
+   e.Handled=true;Track();
+   int target=dest;
+   Reset();MoveCard(c,c.Order.IndexOf(id),target);
   };
  }
  void AddGallery(CenterSurface c){
