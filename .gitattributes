@@ -1,0 +1,10 @@
+* text=auto
+*.cso binary
+*.cur binary
+*.ico binary
+*.png binary
+*.jpg binary
+*.rs text eol=lf
+*.go text eol=lf
+*.py text eol=lf
+*.ps1 text eol=crlf

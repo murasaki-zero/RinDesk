@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+<PropertyGroup>
+<ApplicationManifest>app.manifest</ApplicationManifest><OutputType>WinExe</OutputType>
+<TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+<UseWPF>true</UseWPF>
+<UseWindowsForms>true</UseWindowsForms>
+<Nullable>disable</Nullable>
+<NuGetAudit>false</NuGetAudit>
+</PropertyGroup>
+<ItemGroup>
+  <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+</ItemGroup>
+</Project>
+

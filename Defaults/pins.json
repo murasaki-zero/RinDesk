@@ -1,0 +1,17 @@
+[
+  "%SystemRoot%\\explorer.exe",
+  "%ProgramFiles(x86)%\\microsoft\\edge\\application\\msedge.exe",
+  "%ProgramFiles(x86)%\\steam\\bin\\cef\\cef.win64\\steamwebhelper.exe",
+  "%USERPROFILE%\\appdata\\local\\feishu\\app\\feishu.exe",
+  "%ProgramFiles%\\tencent\\qqnt\\qq.exe",
+  "shell:AppsFolder\\OpenAI.Codex_2p2nqsd0c76g0!App",
+  "%USERPROFILE%\\appdata\\local\\programs\\antigravity\\antigravity.exe",
+  "%USERPROFILE%\\appdata\\local\\programs\\zcode\\zcode.exe",
+  "%ProgramFiles%\\netease\\gameviewer\\bin\\gameviewer.exe",
+  "%ProgramFiles%\\google\\chrome\\application\\chrome.exe",
+  "%ProgramFiles%\\yxarknights-12.0\\shell\\mumuplayer.exe",
+  "%USERPROFILE%\\downloads\\maaend-win-x86_64-v3.5.0\\maaend.exe",
+  "%ProgramFiles%\\vgn vhub\\vgn vhub.exe",
+  "%SystemRoot%\\system32\\taskmgr.exe",
+  "%USERPROFILE%\\downloads\\ftlauncher-v1.3.1\\ftlauncher-v1.3.1\\ftlauncher.exe"
+]
