@@ -6,11 +6,15 @@ partial class Tools {
   var result=new List<string>();void Check(bool ok,string name){result.Add(name+" "+ok);if(!ok)throw new InvalidOperationException(name);}
   var dir=AppContext.BaseDirectory;
   var path=Path.Combine(dir,"Blank-"+Guid.NewGuid().ToString("N"));
+  Directory.CreateDirectory(Path.Combine(path,"Default"));
+  File.WriteAllText(Path.Combine(path,"Default","Preferences"),
+   """{"vertical_tabs":{"enabled":true,"collapsed_state":true,"enabled_first_time":true}}""");
+  pref.KeepBrowserTabs=true;
   var page=Path.Combine(dir,"solid.html");
   File.WriteAllText(page,"<!doctype html><meta charset=utf-8><title>Muelle Full Screen Check</title><style>html,body{background:#194b78;margin:0;height:100%}</style>");
   var web=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Google","Chrome","Application","chrome.exe");
   var info=new ProcessStartInfo(web){UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden};
-  foreach(var a in new[]{"--user-data-dir="+path,"--window-position=220,160","--window-size=768,525","--no-first-run","--no-default-browser-check","--disable-background-networking","--disable-component-update","--disable-sync","--disable-extensions","--new-window",new Uri(page).AbsoluteUri})info.ArgumentList.Add(a);
+  foreach(var a in new[]{"--user-data-dir="+path,"--window-position=220,160","--window-size=768,525","--no-first-run","--no-default-browser-check","--disable-background-networking","--disable-component-update","--disable-sync","--disable-extensions","--disable-backgrounding-occluded-windows","--new-window",new Uri(page).AbsoluteUri})info.ArgumentList.Add(a);
   nint h=0;
   using var host=Process.Start(info);
   try{
@@ -31,19 +35,30 @@ partial class Tools {
    Check(await EnterLocal(h),"browser toggle");
    var f=localFrames.Single();
    await Task.Delay(550);
-   Check(f.BrowserFull&&BrowserFilled(f),"native F11 geometry and style");
+   Check(!f.BrowserFull&&BrowserFilled(f),"window fills display without native F11");
    var first=ReadOutput(Forms.Screen.FromHandle(h));
    var other=CurrentOutputs().FirstOrDefault(o=>o.Bounds!=first.Bounds);
    if(!other.Bounds.IsEmpty){
-    Check(await MoveFullWindow(f,other)&&BrowserFilled(f)&&f.Full==other.Bounds,"move native fullscreen browser to second screen");
-    Check(await MoveFullWindow(f,first)&&BrowserFilled(f)&&f.Full==first.Bounds,"return native fullscreen browser to first screen");
+    Check(await MoveFullWindow(f,other)&&BrowserFilled(f)&&f.Full==other.Bounds,"move browser to second screen");
+    Check(await MoveFullWindow(f,first)&&BrowserFilled(f)&&f.Full==first.Bounds,"return browser to first screen");
    }
    result.Add("full bounds "+BoundsOf(h));
    await Task.Delay(1500);
    var hit=GetAncestor(WindowFromPoint(new Drawing.Point(output.Left+230,output.Top+12)),2);
    var side=GetAncestor(WindowFromPoint(new Drawing.Point(output.Left+48,output.Top+212)),2);
    result.Add($"top exposed={hit==h} left exposed={side==h}");
-   Check(await Until(()=>DisplaySlide.ReadReference(h,output),1200),"test reference");
+   var tabs=await Task.Run(()=>{
+    var root=System.Windows.Automation.AutomationElement.FromHandle(h);
+    var items=root.FindAll(System.Windows.Automation.TreeScope.Descendants,
+     new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty,System.Windows.Automation.ControlType.TabItem));
+    return items.Cast<System.Windows.Automation.AutomationElement>().Select(t=>t.Current.BoundingRectangle).ToArray();
+   });
+   Check(tabs.Any(t=>!t.IsEmpty&&t.Width>0&&t.Height>0&&t.Left>=output.Left&&t.Left<output.Left+96&&t.Top>output.Top+55),"vertical tab on left edge");
+   Check(f.Valid()&&Fits(f),"settled browser bounds");
+   // Sample only the isolated test window, without activating it.
+   bool raised=!DisplaySlide.ReadReference(h,output)&&SetWindowPos(h,-1,0,0,0,0,0x13);
+   try{Check(await Until(()=>DisplaySlide.ReadReference(h,output),1200),"test reference");}
+   finally{if(raised&&f.Valid())SetWindowPos(h,-2,0,0,0,0,0x13);}
    result.Add($"reference {DisplaySlide.TestColor:X}");
    Check(await CycleLocal(output,-1),"depart");
    await Task.Delay(240);
@@ -51,7 +66,7 @@ partial class Tools {
    result.Add("parked style "+GetWindowLongW(h,-16).ToString("X")+" rect "+BoundsOf(h));
    Check(await CycleLocal(output,1),"return");
    await Task.Delay(250);
-   Check(api.Current==start&&api.Locate(h)==start&&BrowserFilled(f),"F11 retained");
+   Check(api.Current==start&&api.Locate(h)==start&&BrowserFilled(f)&&!f.BrowserFull,"window mode retained");
    result.Add("composited steps "+slideCount);
    result.AddRange(slideProbes);
    slideProbes.Clear();
@@ -65,7 +80,10 @@ partial class Tools {
    await Task.Delay(410);
    Check(!Tagged(f)&&SameFrame(BoundsOf(h),origin.Original)&&(GetWindowLongW(h,-16)&0xc00000)!=0,"original placement and browser chrome restored");
    Check(api.List().SequenceEqual(before),"desktop list restored");
-   Check(await EnterLocal(h),"full screen again");
+   pref.KeepBrowserTabs=false;
+   if(origin.Valid())SetForegroundWindow(h);
+   await Task.Delay(250);
+   Check(await EnterLocal(h)&&localFrames.Single().BrowserFull,"optional native F11");
    Check(await BrowserMode(localFrames.Single(),false),"browser own F11 exit");
    DetectBrowserExit();
    Check(localFrames.Count==0&&!Tagged(origin),"native exit returns stage ownership");

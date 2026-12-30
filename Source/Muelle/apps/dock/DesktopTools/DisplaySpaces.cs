@@ -197,7 +197,9 @@ partial class Tools {
    if(f.HomeDesk==Guid.Empty||f.HomeDesk!=api.Locate(f.H)||!api.CanMove(f.H)){Note("此窗口固定在所有桌面，无法独立切换");return false;}
   }catch{Note("当前窗口无法连接虚拟桌面");return false;}
   if(!SetPropW(h,DisplayFlag,f.Pid)){Note("当前应用不允许修改窗口，请检查权限");return false;}
-  f.Decorated=true;f.BrowserFull=IsBrowser(f);localFrames.Add(f);
+  // F11 hides the entire browser UI, including vertical tabs. Record the
+  // selected mode on entry so an existing F11 session still exits correctly.
+  f.Decorated=true;f.BrowserFull=!pref.KeepBrowserTabs&&IsBrowser(f);localFrames.Add(f);
   try{
    SaveLocal(); // journal the original placement before removing the caption
    var frames=localFrames.Where(t=>SameDesktop(t,f.HomeDesk)&&SameOutput(t,f.Full)).ToArray();

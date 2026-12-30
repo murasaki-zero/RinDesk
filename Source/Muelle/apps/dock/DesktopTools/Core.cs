@@ -63,6 +63,7 @@ class Prefs {
  public bool DesktopStacks{get;set;}=true;
  public bool MacKeys{get;set;}
  public bool PerDisplay{get;set;}=true;
+ public bool KeepBrowserTabs{get;set;}=true;
  public bool SpaceStrip{get;set;}=true;
  public bool Lights{get;set;}=true;
  public bool AltTab{get;set;}
@@ -289,6 +290,7 @@ partial class Tools:Application {
   var explain=T("Ctrl + ← / → 切换指针所在屏幕，其他屏幕保持原样。关闭前将恢复独立全屏窗口。",11.5,muted);
   explain.TextWrapping=TextWrapping.Wrap;explain.Margin=new(0,3,0,0);
   p.Children.Add(Card(Row(Stack(T("每块屏幕独立切换",13,ink,true),explain),independent),11));
+  if(pref.PerDisplay)Option("全屏保留浏览器标签栏","绿灯和全屏快捷键保留标签与地址栏。关闭后，下次进入全屏使用浏览器的 F11 模式。",pref.KeepBrowserTabs,v=>pref.KeepBrowserTabs=v);
   if(pref.PerDisplay&&pref.MacKeys)Option("本屏空间栏  ·  Ctrl + ↑","当前屏有独立全屏应用时打开，拖动排序。关闭后保留原有快捷键。",pref.SpaceStrip,v=>pref.SpaceStrip=v);
   var sub=T(pref.PerDisplay?"Ctrl + ← / →  切换当前屏":(pref.MacKeys?"Ctrl":"Win + Ctrl")+" + ← / →  切换所有屏幕",12,muted);
   sub.Margin=new(0,4,0,0);
