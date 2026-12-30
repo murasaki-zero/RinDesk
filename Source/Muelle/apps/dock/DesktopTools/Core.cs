@@ -372,6 +372,7 @@ partial class Tools:Application {
   Later(3800,()=>Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle,new Action(PrimeCenter)));
  }
  protected override void OnExit(ExitEventArgs e){
+  WatchAppActivation(false);
   PublishParkedWindows(Guid.Empty);
   CloseSpaceStrip();
   StopMovie(true);RestoreIndicator();StopBanners();ClearLights();StopDesk();ReleaseHooks();if(bridge!=null){foreach(int k in keys)UnregisterHotKey(bridge.Handle,k);bridge.Dispose();}

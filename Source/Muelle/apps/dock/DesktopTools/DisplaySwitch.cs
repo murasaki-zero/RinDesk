@@ -63,7 +63,7 @@ partial class Tools {
  static bool ReadyForSpace(FrameState frame)=>Tagged(frame)&&frame.Valid()&&OutputCurrent(frame)&&
   IsWindowVisible(frame.H)&&IsWindowEnabled(frame.H)&&!IsHungAppWindow(frame.H);
 
- async Task<bool> SelectLocal(FrameState[] frames,FrameState target,Guid home,nint focus){
+ async Task<bool> SelectLocal(FrameState[] frames,FrameState target,Guid home,nint focus,Func<bool> stillWanted=null){
   undoIncomplete=false;
   if(home==Guid.Empty||ActiveDesk()!=home)return false;
   var outgoing=frames.Where(f=>f!=target&&!f.Parked&&!IsIconic(f.H)).ToArray();
@@ -77,11 +77,13 @@ partial class Tools {
     if(!await BringLocal(target,focus))return false;
    }
    foreach(var other in outgoing){
+    if(stillWanted!=null&&!stillWanted())return false;
     if(!ReadyForSpace(other)||!SameOutput(other,other.Full))return false;
     moves.Add(new(other,false,false));
     if(!await ParkFrame(other))return false;
    }
    if(ActiveDesk()!=home||target!=null&&!ReleasedBrowser(target)&&(!Fits(target)||!ReadyForSpace(target)))return false;
+   if(stillWanted!=null&&!stillWanted())return false;
    committed=true;return true;
   }finally{
    if(!committed){

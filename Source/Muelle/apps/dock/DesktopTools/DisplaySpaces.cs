@@ -60,6 +60,7 @@ partial class Tools {
   if(framesChanged||active!=routeDesk)PublishSpaceRoutes(active);
  }
  void SaveLocal(){
+  if(!test)WatchAppActivation(localFrames.Count!=0);
   TrimPreviews();
   RefreshSpaceRoutes(true);
   PersistLocal();
@@ -101,6 +102,7 @@ partial class Tools {
   maintenance.Tick+=async(_,_)=>{
    if(spaceBusy||localFrames.Count==0)return;
    try{
+    if(appForegroundHook==0)WatchAppActivation(true);
     await CheckDisplayTopology();
     if(spaceBusy)return;
     RefreshSpaceRoutes();

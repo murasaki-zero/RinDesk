@@ -108,6 +108,29 @@ partial class Tools {
    slideTiming=integrated;
    Check(await CycleLocal(left,-1)&&Fits(localFrames[0])&&StoragePresent(localFrames[1])&&OtherUnchanged(),"previous same screen");
    Check(await EnterLocal(b.h,b.pid)&&Fits(localFrames[0])&&Fits(localFrames[2]),"two screens fullscreen");
+   if(integrated){
+    // Use an independent, tagged test process as a shortcut-launched app.
+    var extra=await Make(false);
+    var target=FrameState.Read(extra.h);
+    var caller=GetForegroundWindow();
+    try{
+     WatchAppActivation(true,extra.pid);
+     Check(appForegroundHook!=0,"activation hook ready");
+     Check(!OrdinaryActivation(a.h,a.pid),"activation ignores managed full screen");
+     Check(target.Valid()&&SetForegroundWindow(extra.h),"activation test foreground");
+     Check(await Until(()=>!spaceBusy&&StoragePresent(localFrames[0]),2100),"activation returns to desktop");
+     Check(GetForegroundWindow()==extra.h&&SameFrame(target.Original,BoundsOf(extra.h))&&
+       Fits(localFrames[2])&&StoragePresent(localFrames[1])&&new SpaceApi().Current==desktopBefore,
+       "activation preserves caller, other screen and Windows desktop");
+    }finally{
+     WatchAppActivation(false);
+     if(GetForegroundWindow()==extra.h&&caller!=0)SetForegroundWindow(caller);
+     if(target.Valid())PostMessageW(extra.h,16,0,0);
+    }
+    slideTiming=false;
+    Check(await CycleLocal(left,1,localFrames[0],true)&&Fits(localFrames[0])&&Fits(localFrames[2]),"activation resumes full screen");
+    slideTiming=integrated;
+   }
    var snap=BoundsOf(b.h);var style=GetWindowLongW(b.h,-16);
    Check(await CycleLocal(left,1)&&StoragePresent(localFrames[0])&&Fits(localFrames[1])&&Fits(localFrames[2])&&BoundsOf(b.h)==snap&&style==GetWindowLongW(b.h,-16),"cycle primary keeps secondary full");
    slideTiming=integrated;
