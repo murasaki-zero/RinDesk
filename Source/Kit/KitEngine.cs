@@ -15,7 +15,7 @@ using D=System.Collections.Generic.Dictionary<string,object>;
 
 namespace RinDesk {
 internal static class Kit {
- public const string Version="1.0.0";
+ public const string Version="1.1.0";
  static readonly JavaScriptSerializer Json=new JavaScriptSerializer{MaxJsonLength=4000000};
  static readonly Encoding U8=new UTF8Encoding(false);
  static string Home(Environment.SpecialFolder f)=>Environment.GetFolderPath(f);

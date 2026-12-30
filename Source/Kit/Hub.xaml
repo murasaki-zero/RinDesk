@@ -48,7 +48,7 @@
     <TextBlock x:Name="TitleBar" Text="RinDesk" FontFamily="Segoe UI Variable Display, Microsoft YaHei UI" FontSize="24" FontWeight="SemiBold"/>
     <TextBlock x:Name="Hint" Margin="0,3,0,0" FontSize="12" Foreground="#546378" Text="一套设置，从程序坞到快捷键。"/>
    </StackPanel>
-   <Border Grid.Column="2" VerticalAlignment="Center" Background="#E3EAF4" CornerRadius="12" Padding="12,5"><TextBlock Foreground="#556882" Text="Windows x64   ·   1.0.0" FontSize="11.5"/></Border>
+   <Border Grid.Column="2" VerticalAlignment="Center" Background="#E3EAF4" CornerRadius="12" Padding="12,5"><TextBlock Foreground="#556882" Text="Windows x64   ·   1.1.0" FontSize="11.5"/></Border>
   </Grid>
   <Border Grid.Row="1" Margin="28,0,28,12" Background="#E7ECF4" CornerRadius="11" Padding="4">
    <UniformGrid Columns="4"><RadioButton x:Name="MainTab" Content="组件" IsChecked="True"/><RadioButton x:Name="DeskTab" Content="桌面与交互"/><RadioButton x:Name="KeyTab" Content="快捷键"/><RadioButton x:Name="HelpTab" Content="使用与恢复"/></UniformGrid>
