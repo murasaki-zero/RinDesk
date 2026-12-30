@@ -53,21 +53,61 @@ partial class Tools {
   if(!f.Parked||reserved||active==Guid.Empty||f.HomeDesk==Guid.Empty||f.StashDesk==Guid.Empty||
      f.StashDesk==active||where!=f.StashDesk||ids.Contains(f.HomeDesk)||
      !ids.Contains(active)||!ids.Contains(f.StashDesk))return false;
-  f.HomeDesk=active;
+  f.HomeDesk=f.ParkOrigin=active;
   return true;
  }
  bool ReservedDesk(Guid id)=>localFrames.Any(t=>t.StashDesk==id)||spaces.Any(t=>t.Own==id);
- bool RepairDeletedHomes(SpaceApi api,Guid active){
-  if(active==Guid.Empty||ReservedDesk(active)||!localFrames.Any(f=>f.Parked&&f.HomeDesk!=active))return false;
-  var ids=api.List();
+ // A regular desktop switch is not a reason to reassign an app. A visible
+ // window moved in Task View is authoritative, as is the verified departure
+ // desktop for a window still in its private storage slot.
+ static bool MatchActualDesk(FrameState f,Guid where,Guid active,bool visible,bool reserved){
+  if(where==Guid.Empty||active==Guid.Empty||reserved||active!=where||!visible||where==f.StashDesk)return false;
+  if(!f.Parked&&f.HomeDesk==where)return false;
+  f.Parked=false;f.HomeDesk=where;f.ParkOrigin=Guid.Empty;
+  return true;
+ }
+ static bool RebindStoredFrame(FrameState f,Guid active,Guid where,bool reserved,bool orphan){
+  if(!f.Parked||reserved||active==Guid.Empty||where==Guid.Empty||where!=f.StashDesk||active==where||active==f.HomeDesk)return false;
+  if(f.ParkOrigin!=active&&(f.ParkOrigin!=Guid.Empty||!orphan))return false;
+  f.HomeDesk=f.ParkOrigin=active;return true;
+ }
+ readonly Dictionary<long,(Guid home,Guid active,long since)> recoveryCandidates=new();
+ bool RepairSpaceHomes(SpaceApi api,Guid active){
+  if(active==Guid.Empty||ReservedDesk(active))return false;
+  Guid[] ids=null;
   bool changed=false;
+  var pending=new HashSet<long>();
   foreach(var f in localFrames){
-   if(!f.Parked||ids.Contains(f.HomeDesk)||!Tagged(f)||!f.Valid())continue;
+   if(!Tagged(f)||!f.Valid())continue;
    try{
+    bool visible=IsWindowVisible(f.H)&&!Cloaked(f.H)&&!IsIconic(f.H);
+    if(f.HomeDesk==active&&((visible&&!f.Parked)||(!visible&&f.Parked&&Cloaked(f.H))))continue;
     var where=api.Locate(f.H);
-    if(api.Current==active&&Tagged(f)&&f.Valid()&&RebindDeletedHome(f,ids,active,where,false))changed=true;
+    if(api.Current!=active||where==Guid.Empty||!Tagged(f)||!f.Valid())continue;
+    if(MatchActualDesk(f,where,active,visible,false)){changed=true;continue;}
+    if(where!=f.StashDesk||!Cloaked(f.H))continue;
+    if(!f.Parked){f.Parked=true;changed=true;}
+    if(f.HomeDesk==active)continue;
+    ids??=api.List();
+    if(!ids.Contains(active)||!ids.Contains(where))continue;
+    if(RebindStoredFrame(f,active,where,false,false)||RebindDeletedHome(f,ids,active,where,false)){
+     changed=true;continue;
+    }
+    // Legacy journals have no departure stamp. Require an empty former
+    // desktop, a matching process on this output, and two stable samples.
+    if(f.ParkOrigin!=Guid.Empty||!ids.Contains(f.HomeDesk)||
+       localFrames.Any(t=>t!=f&&t.HomeDesk==f.HomeDesk)||
+       !localFrames.Any(t=>t!=f&&t.HomeDesk==active&&t.Full==f.Full&&t.Pid==f.Pid&&t.Birth==f.Birth&&
+         t.Class==f.Class&&Tagged(t)&&t.Valid())||api.Occupied(f.HomeDesk))continue;
+    pending.Add(f.HandleId);
+    if(!recoveryCandidates.TryGetValue(f.HandleId,out var prior)||prior.home!=f.HomeDesk||prior.active!=active){
+     recoveryCandidates[f.HandleId]=(f.HomeDesk,active,Environment.TickCount64);continue;
+    }
+    if(Environment.TickCount64-prior.since>=4000&&api.Current==active&&Tagged(f)&&f.Valid()&&
+       RebindStoredFrame(f,active,api.Locate(f.H),false,true))changed=true;
    }catch(COMException){/* A window may close during Task View changes. */}
   }
+  foreach(var key in recoveryCandidates.Keys.Where(k=>!pending.Contains(k)).ToArray())recoveryCandidates.Remove(key);
   return changed;
  }
  // The shell can return the window itself, e.g. when its desktop is closed
@@ -75,6 +115,9 @@ partial class Tools {
  bool ReconcileFrame(FrameState f,SpaceApi api){
   if(!Tagged(f)||!f.Valid())return false;
   Guid where=api.Locate(f.H);
+  if(where==Guid.Empty)return false;
+  if(where!=f.HomeDesk&&where!=f.StashDesk&&MatchActualDesk(f,where,api.Current,
+   IsWindowVisible(f.H)&&!Cloaked(f.H)&&!IsIconic(f.H),ReservedDesk(where)))return true;
   if(f.HomeDesk==Guid.Empty)f.HomeDesk=where;
   if(where==f.HomeDesk)f.Parked=false;
   else if(where==f.StashDesk&&where!=Guid.Empty)f.Parked=true;
@@ -107,9 +150,14 @@ partial class Tools {
   bool reset=DwmGetWindowAttribute(f.H,TransitionsForcedDisabled,out int old,4)==0&&old==0&&
              DwmSetWindowAttribute(f.H,TransitionsForcedDisabled,ref one,4)==0;
   try{
+   if(park){
+    f.ParkOrigin=f.HomeDesk;
+    PersistLocal();
+    if(api.Current!=f.HomeDesk||!Tagged(f)||!f.Valid()||api.Locate(f.H)!=f.HomeDesk)return false;
+   }
    api.Move(f.H,dest);
    if(!await Until(()=>api.Locate(f.H)==dest))return false;
-   f.Parked=park;SaveLocal();
+   f.Parked=park;if(!park)f.ParkOrigin=Guid.Empty;SaveLocal();
    if(!await Until(()=>Cloaked(f.H)==park,850))return false;
    return api.Current==f.HomeDesk;
   }finally{

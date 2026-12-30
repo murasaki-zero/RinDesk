@@ -87,6 +87,14 @@ partial class Tools {
    slideTiming=integrated;
    Check(await Task.Run(()=>Arrow(left,37,true)),"Windows Ctrl Left routed with autorepeat");
    Check(await Until(()=>!cycling&&StoragePresent(localFrames[0]),1900)&&OtherUnchanged(),"desktop left / untouched right");
+   var parked=localFrames[0];
+   Check(parked.ParkOrigin==desktopBefore,"departure desktop captured");
+   parked.HomeDesk=Guid.NewGuid();
+   var probeApi=new SpaceApi();
+   Check(RepairSpaceHomes(probeApi,desktopBefore)&&parked.HomeDesk==desktopBefore&&StoragePresent(parked)&&OtherUnchanged(),
+    "automatic home repair keeps other screen untouched");
+   SaveLocal();
+   Check(DockTarget(parked.H,desktopBefore)==parked&&spaceOutputs.Contains(left),"repaired window reachable from Dock and arrows");
    Check(!await CycleLocal(right,1)&&StoragePresent(localFrames[0])&&OtherUnchanged(),"empty side does not borrow");
    Check(await Task.Run(()=>Arrow(left,39)),"Windows Ctrl Right from ordinary desktop");
    Check(await Until(()=>!cycling&&Fits(localFrames[0]),1900)&&OtherUnchanged(),"resume / untouched right");

@@ -47,6 +47,8 @@ partial class Tools {
   public bool Decorated {get;set;}
   public bool BrowserFull {get;set;}
   public Guid HomeDesk {get;set;}
+  // Last verified ordinary desktop, sampled immediately before parking.
+  public Guid ParkOrigin {get;set;}
   public Guid StashDesk {get;set;}
   public bool Parked {get;set;}
   public bool BeforeDesktop {get;set;}

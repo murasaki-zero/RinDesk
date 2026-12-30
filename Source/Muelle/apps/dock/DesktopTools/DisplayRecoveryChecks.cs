@@ -19,6 +19,18 @@ partial class Tools {
    stranded.HomeDesk==home,"never claim unrelated or reserved desktops");
   Verify(RebindDeletedHome(stranded,live,other,stash,false)&&stranded.HomeDesk==other&&stranded.StashDesk==stash&&
    stranded.Parked&&RoutesOnDesktop(stranded.HomeDesk,other),"recover only our own parked window after home deletion");
+  var old=new FrameState{HomeDesk=home,StashDesk=stash,Parked=true};
+  Verify(!RebindStoredFrame(old,other,stash,false,false)&&!RebindStoredFrame(old,other,other,false,true)&&
+   !RebindStoredFrame(old,other,stash,true,true)&&RebindStoredFrame(old,other,stash,false,true)&&
+   old.Parked&&old.HomeDesk==other,"verified orphan in existing empty desktop");
+  Verify(!RebindStoredFrame(old,home,stash,false,true)&&!MatchActualDesk(old,home,home,false,false)&&
+   !MatchActualDesk(old,home,home,true,true)&&!MatchActualDesk(old,stash,stash,true,false),
+   "preserve intentionally separate spaces and storage");
+  Verify(MatchActualDesk(old,home,home,true,false)&&!old.Parked&&old.HomeDesk==home&&old.ParkOrigin==Guid.Empty,
+   "adopt a manually recovered window on its visible desktop");
+  old.Parked=true;old.ParkOrigin=other;
+  Verify(RebindStoredFrame(old,other,stash,false,false)&&old.HomeDesk==other,"recover verified parking origin");
+  result.Add("existing empty desktop, verified origin and visible recovery OK");
   Verify(RecalledWindowedBrowser(true,true,0x00cf0000)&&!RecalledWindowedBrowser(false,true,0x00cf0000)&&
    !RecalledWindowedBrowser(true,false,0x00cf0000)&&!RecalledWindowedBrowser(true,true,0),
    "native browser exit during parking, never mistake initial entry for recall");

@@ -49,7 +49,8 @@ partial class Tools {
    active=(routeApi??=new SpaceApi()).Current;
    if(!framesChanged&&!spaceBusy&&(active!=routeDesk||now>=repairCheckAt)){
     repairCheckAt=now+4500;
-    if(RepairDeletedHomes(routeApi,active)){
+    if(RepairSpaceHomes(routeApi,active)){
+     TrimPreviews();
      PublishSpaceRoutes(active);
      PersistLocal();
      return;
@@ -93,7 +94,11 @@ partial class Tools {
     var saved=JsonSerializer.Deserialize<FrameState[]>(File.ReadAllText(LocalFile),SpaceOptions);
     if(saved!=null)foreach(var f in saved)
      if(f!=null&&Tagged(f)&&f.Valid()&&f.Place.size==Marshal.SizeOf<Placement>()&&f.Decorated&&localFrames.All(t=>t.H!=f.H))localFrames.Add(f);
-    foreach(var f in localFrames)try{ReconcileFrame(f,new SpaceApi());}catch{}
+    try{
+     var api=new SpaceApi();
+     foreach(var f in localFrames)try{ReconcileFrame(f,api);}catch(COMException){}
+     RepairSpaceHomes(api,api.Current);
+    }catch{}
     SaveLocal();
    }
   }catch{Note("上次的全屏记录读取失败");}
@@ -197,6 +202,7 @@ partial class Tools {
   try{
    var api=new SpaceApi();
    f.HomeDesk=api.Current;
+   if(ReservedDesk(f.HomeDesk)){Note("当前是全屏暂存桌面，请先返回普通桌面");return false;}
    if(f.HomeDesk==Guid.Empty||f.HomeDesk!=api.Locate(f.H)||!api.CanMove(f.H)){Note("此窗口固定在所有桌面，无法独立切换");return false;}
   }catch{Note("当前窗口无法连接虚拟桌面");return false;}
   if(!SetPropW(h,DisplayFlag,f.Pid)){Note("当前应用不允许修改窗口，请检查权限");return false;}
