@@ -1,14 +1,20 @@
 using Shapes=System.Windows.Shapes;
 partial class Tools {
- // These are symbolic previews. Never open or capture the user's window or
- // desktop, especially when a full-screen app is parked on another desktop.
+ // Keep a recognizable fallback for protected or not-yet-seen spaces.
  static FrameworkElement SpacePicture(SpaceTile tile,out StackPanel lights){
   lights=null;
   var art=new Canvas{Width=144,Height=80,Clip=new RectangleGeometry(new Rect(0,0,144,80),10,10)};
   void Put(FrameworkElement child,double x,double y){
    Canvas.SetLeft(child,x);Canvas.SetTop(child,y);art.Children.Add(child);
   }
-  if(tile.Desktop){
+  if(tile.Preview!=null){
+   art.Background=B("#20232C");
+   var picture=new Image{Source=tile.Preview,Width=144,Height=80,Stretch=Stretch.Uniform};
+   RenderOptions.SetBitmapScalingMode(picture,BitmapScalingMode.HighQuality);
+   Put(picture,0,0);
+   if(!tile.Desktop)Put(new Border{Width=20,Height=20,CornerRadius=new(5),Background=B("#CDF9FAFF"),
+    Child=IconAt(tile.File,16)},120,56);
+  }else if(tile.Desktop){
    art.Background=Wash(65,(0,"#AAE2FF"),(.43,"#DBC4FA"),(1,"#FFAE9B"));
    Put(new Shapes.Path{Data=Geometry.Parse("M0,23 C42,54 59,62 105,27 Q130,8 144,12 V80 H0Z"),
     Fill=Wash(78,(0,"#A38FFF"),(.45,"#6153EB"),(1,"#29438F"))},0,0);
@@ -42,10 +48,11 @@ partial class Tools {
  FrameworkElement SpaceStripContent(SpaceTile[] items,int current,int selected,double availableWidth,
    Action<int> pick,Action<int> exit,Action<int,int> reorder,Action<int> hover){
   if(items.Length==0)return new Border();
-  double available=double.IsFinite(availableWidth)?Math.Max(1,availableWidth):items.Length*160d;
-  double pitch=Math.Clamp(Math.Floor(available/items.Length),122,160);
+  double available=double.IsFinite(availableWidth)?Math.Max(1,availableWidth):items.Length*208d;
+  double pitch=Math.Clamp(Math.Floor(available/items.Length),150,208);
+  double height=Math.Ceiling((pitch-16)*80/144)+46;
   var row=new StackPanel{Orientation=Orientation.Horizontal,Background=Brushes.Transparent};
-  var view=new ScrollViewer{Content=row,Focusable=false,Height=124,Width=Math.Min(available,pitch*items.Length),
+  var view=new ScrollViewer{Content=row,Focusable=false,Height=height,Width=Math.Min(available,pitch*items.Length),
    CanContentScroll=false,HorizontalScrollBarVisibility=ScrollBarVisibility.Hidden,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled};
   var tiles=new List<Grid>();var frames=new List<Border>();var shifts=new List<TranslateTransform>();
   var exits=new List<Button>();
@@ -84,12 +91,12 @@ partial class Tools {
   }
   void Drag(Point p){
    double dx=p.X-origin.X+view.HorizontalOffset-startOffset;
-   dx=Math.Clamp(dx,(1-source)*pitch,(items.Length-1-source)*pitch);
+   dx=Math.Clamp(dx,-source*pitch,(items.Length-1-source)*pitch);
    SpaceShift(shifts[source],TranslateTransform.XProperty,dx,false);
-   int next=Math.Clamp(source+(int)Math.Round(dx/pitch),1,items.Length-1);
+   int next=Math.Clamp(source+(int)Math.Round(dx/pitch),0,items.Length-1);
    if(next!=target){
     target=next;
-    for(int j=1;j<items.Length;j++){
+    for(int j=0;j<items.Length;j++){
      if(j==source)continue;
      double shift=j>source&&j<=target?-pitch:j<source&&j>=target?pitch:0;
      SpaceShift(shifts[j],TranslateTransform.XProperty,shift,true);
@@ -114,25 +121,25 @@ partial class Tools {
    int i=index;
    var item=items[i];
    var shift=new TranslateTransform();shifts.Add(shift);
-   var tile=new Grid{Width=pitch,Height=124,Background=Brushes.Transparent,Cursor=Cursors.Hand,RenderTransform=shift};
+   var tile=new Grid{Width=pitch,Height=height,Background=Brushes.Transparent,Cursor=Cursors.Hand,RenderTransform=shift};
    tiles.Add(tile);row.Children.Add(tile);
    var frame=new Border{Width=pitch-12,Height=(pitch-16)*80/144+4,Background=glassCard,CornerRadius=new(12),
     Child=SpacePicture(item,out var lamps),VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,0,18)};
    frames.Add(frame);tile.Children.Add(frame);
    var label=Centered(item.Name,12.5,ink,i==current);
    label.MaxWidth=pitch-26;
-   var caption=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,Margin=new(0,0,0,4+(160-pitch)*.14)};
+   var caption=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,Margin=new(0,0,0,4)};
    if(i==current)caption.Children.Add(new Shapes.Ellipse{Width=7,Height=7,Fill=stroke,Margin=new(0,0,5,0)});
    caption.Children.Add(label);tile.Children.Add(caption);
    System.Windows.Automation.AutomationProperties.SetName(tile,item.Name+(i==current?"，当前空间":""));
    Button leave=null;
-   if(i!=0&&!item.Desktop){
-    if(items.Length>2)frame.ToolTip=item.Name+"  ·  拖动调整顺序";
+   frame.ToolTip=item.Name+"  ·  拖动或按 Shift + ← / → 调整顺序";
+   if(!item.Desktop){
     var symbol=Centered("\uE73F",12,white,true);
     symbol.FontFamily=new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
     leave=Btn(symbol,()=>exit(i),B("#EA26354E"),0,false);
     leave.Width=leave.Height=22;leave.Focusable=false;leave.HorizontalAlignment=HorizontalAlignment.Left;
-    leave.VerticalAlignment=VerticalAlignment.Top;leave.Margin=new(2,(106-frame.Height)/2-6,0,0);
+    leave.VerticalAlignment=VerticalAlignment.Top;leave.Margin=new(2,(height-18-frame.Height)/2-6,0,0);
     leave.ToolTip="退出全屏，保留窗口";
     System.Windows.Automation.AutomationProperties.SetName(leave,"退出全屏 "+item.Name);
     tile.Children.Add(leave);
@@ -155,7 +162,7 @@ partial class Tools {
     if(e.LeftButton!=MouseButtonState.Pressed){Reset();return;}
     if(!dragging){
      if(Math.Abs(p.X-origin.X)<SystemParameters.MinimumHorizontalDragDistance&&Math.Abs(p.Y-origin.Y)<SystemParameters.MinimumVerticalDragDistance)return;
-     if(i==0||item.Desktop||items.Length<=2){Reset();return;}
+     if(items.Length<=1){Reset();return;}
      dragging=true;Panel.SetZIndex(tile,1);tile.Cursor=Cursors.SizeAll;tile.Opacity=.88;Highlight(i);
     }
     Drag(p);e.Handled=true;

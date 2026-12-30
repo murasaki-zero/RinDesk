@@ -60,6 +60,7 @@ partial class Tools {
   if(framesChanged||active!=routeDesk)PublishSpaceRoutes(active);
  }
  void SaveLocal(){
+  TrimPreviews();
   RefreshSpaceRoutes(true);
   PersistLocal();
  }
@@ -226,6 +227,7 @@ partial class Tools {
    if(!test&&GetForegroundWindow()!=h&&!SetForegroundWindow(h)){Note("请先激活窗口");return;}
    var output=Forms.Screen.FromHandle(h).Bounds;
    using var transition=DesktopSlide.Begin(output,f==null?1:-1,!test&&selection==null&&(f==null||!f.Parked&&f.Full==output));
+   if(f==null)RememberSpace(output,ActiveDesk(),null,transition);
    bool ok=f==null?await EnterLocal(h):await ReturnLocal(f);
    if(!ok){if(f!=null)Note("暂时无法退出全屏，请稍后再试");return;}
    if(transition?.IsValid==true)await transition.Play(false,true);
@@ -256,12 +258,14 @@ partial class Tools {
   var frames=localFrames.Where(f=>SameDesktop(f,currentDesk)&&SameOutput(f,screen)).ToArray();
   if(frames.Length==0){Note("此屏暂无全屏窗口，点绿色按钮即可添加");return false;}
   var current=CurrentLocal(frames,screen);
-  var next=(current+step+frames.Length+1)%(frames.Length+1);
+  var order=SpaceOrder(frames);
+  int position=Array.IndexOf(order,current);
+  var next=order[(position+step+order.Length)%order.Length];
   if(direct){
    next=directTarget==null?0:Array.IndexOf(frames,directTarget)+1;
    if(directTarget!=null&&next==0)return false;
    if(next==current)return true;
-   step=Math.Sign(next-current);
+   step=Math.Sign(Array.IndexOf(order,next)-position);
   }
   var fg=GetForegroundWindow();
   nint focus=!test&&fg!=0&&Forms.Screen.FromHandle(fg).Bounds==screen?fg:0;
@@ -274,6 +278,7 @@ partial class Tools {
   // this output only and capture its destination after the handoff instead.
   bool hidden=target!=null&&(target.Parked||Cloaked(target.H)||IsIconic(target.H));
   using var panorama=DesktopSlide.Begin(screen,step,animate&&(current==0||next==0||hidden));
+  RememberSpace(screen,currentDesk,previous,panorama);
   using var slide=new DisplaySlide(screen,step,previous,target,animate&&panorama==null&&!hidden);
   if(next>0&&panorama==null&&!hidden)await slide.Play();
   if(!await SelectLocal(frames,target,currentDesk,focus)){

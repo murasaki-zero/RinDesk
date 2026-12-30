@@ -49,6 +49,7 @@ partial class Tools {
   public Guid HomeDesk {get;set;}
   public Guid StashDesk {get;set;}
   public bool Parked {get;set;}
+  public bool BeforeDesktop {get;set;}
   [System.Text.Json.Serialization.JsonIgnore] public nint H=>(nint)HandleId;
   const int Trim=0x00C40000; // WS_CAPTION | WS_THICKFRAME
   static long Born(int pid){using var p=Process.GetProcessById(pid);return p.StartTime.ToFileTimeUtc();}

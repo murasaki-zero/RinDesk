@@ -2,7 +2,7 @@ using RectI=System.Drawing.Rectangle;
 partial class Tools {
  // A single transient, double-width strip. Both views move by exactly the same
  // number of physical pixels. The two captures stay in memory for this move only.
- sealed class DesktopSlide:IDisposable {
+ sealed partial class DesktopSlide:IDisposable {
   public const double Duration=285,ShortDuration=180;
   public static bool Enabled=>SystemParameters.ClientAreaAnimation&&!SystemParameters.HighContrast&&
    !Forms.SystemInformation.TerminalServerSession;

@@ -21,7 +21,11 @@ partial class Tools {
    Require(screen.Contains(s.Hit)&&!other.IntersectsWith(s.Hit)&&s.Tiles.Length==3&&s.Current==2&&
     s.Tiles[0].Desktop&&s.Tiles[1].H==first.H&&s.Tiles[2].H==second.H&&
     s.Tiles[1].Name!=s.Tiles[2].Name&&GetForegroundWindow()==source,"physical bounds, distinct labels and no activation");
-   Require(!ReorderFrames(s.Frames,0,1)&&!ReorderFrames(s.Frames,1,0),"desktop stays first");
+   Require(s.Tiles.All(t=>t.Preview is {IsFrozen:true,PixelWidth:<=360}),"real cached thumbnails including parked app");
+   Require(await Task.Run(()=>ReadParkedPreview(first,screen)) is {IsFrozen:true,PixelWidth:<=360}&&StoragePresent(first)&&NeighborIntact(),"cold preview leaves parked app hidden");
+   SortStrip(s,0,1);
+   Require(s.Tiles[1].Desktop&&s.Tiles[0].H==first.H&&SpaceOrder(s.Frames).SequenceEqual(new[]{1,0,2})&&NeighborIntact(),"desktop in middle");
+   SortStrip(s,1,0);
    SortStrip(s,1,2);
    Require(s.Current==1&&localFrames[0]==second&&s.Frames[1]==first&&s.Tiles[1].H==second.H&&NeighborIntact(),"screen-only reorder");
    SortStrip(s,2,1);
@@ -44,6 +48,11 @@ partial class Tools {
    OpenSpaceStrip(other);
    Require(await Until(()=>spaceStrip!=null&&IsWindowVisible(spaceStrip.Host.Handle),1200)&&
     spaceStrip.Tiles.Length==2&&spaceStrip.Tiles[1].H==neighbor.H&&other.Contains(spaceStrip.Hit),"second display only");
+   var pair=spaceStrip;
+   SortStrip(pair,1,0);
+   Require(pair.Current==0&&pair.Tiles[1].Desktop&&pair.Tiles[0].H==neighbor.H&&neighbor.BeforeDesktop&&Fits(second),"single app moves left of desktop");
+   SortStrip(pair,0,1);
+   Require(pair.Current==1&&!neighbor.BeforeDesktop&&pair.Tiles[0].Desktop,"single app moves back");
    if(!RouteStripInput(27))throw new InvalidOperationException("escape not handled");
    consumed[27]=false;
    Require(await Until(()=>spaceStrip==null,700)&&Fits(second)&&NeighborIntact(),"escape without changes");
@@ -61,6 +70,11 @@ partial class Tools {
    // Restore the fixture order expected by the following checks.
    localFrames.Remove(replacement);localFrames.Insert(0,replacement);SaveLocal();
    Require(await CycleLocal(screen,1,second,true)&&Fits(second)&&StoragePresent(replacement)&&NeighborIntact(),"restore original order and selection");
+   var pairOnFirst=new[]{replacement,second};
+   Require(ReorderFrames(pairOnFirst,0,1)&&await CycleLocal(screen,-1)&&StoragePresent(replacement)&&
+    StoragePresent(second)&&NeighborIntact(),"left arrow reaches relocated desktop");
+   Require(await CycleLocal(screen,1)&&Fits(second)&&StoragePresent(replacement)&&NeighborIntact()&&
+    ReorderFrames(pairOnFirst,1,0),"right arrow follows saved order");
   }finally{CloseSpaceStrip();}
  }
 }
